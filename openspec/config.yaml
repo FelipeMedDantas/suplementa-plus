@@ -1,0 +1,6 @@
+version: "1.0"
+project:
+  name: "Suplementa+"
+  description: "Sistema de recomendação inteligente de suplementos alimentares"
+spec_dir: "openspec/specs"
+changes_dir: "openspec/changes"
