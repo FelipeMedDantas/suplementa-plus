@@ -8,25 +8,23 @@
 - [ ] Archived
 
 ## Contexto & Objetivo
-Ajuste do escopo inicial para o e-commerce Suplementa+. O objetivo desta entrega é estruturar a base de dados no Xano com os produtos da loja e exibi-los na interface principal em Reflex (Python), estabelecendo a comunicação REST inicial.
+Implementar o backend no Xano e o consumo no Reflex com base nos requisitos definidos na `openspec/specs/catalog/spec.md`. O foco desta mudança é expor a listagem de produtos e categorias para a vitrine do e-commerce.
+
+## Specs Relacionadas
+- `openspec/specs/catalog/spec.md`
 
 ## Escopo da Mudança
 
 ### 1. Backend (Xano)
-- [x]Criar a tabela `categoria` (id, nome, descricao).
-- [x]Criar a tabela `produto` (id, id_categoria, nome, marca, preco, estoque, imagem_url, descricao).
-- [x]Inserir dados de teste para o catálogo de e-commerce.
-- [x]Disponibilizar o endpoint GET `/api/produtos`.
+- [x] Tabela `categoria` (id, nome, descricao).
+- [x] Tabela `produto` (id, categoria_id, nome, marca, preco, estoque, imagem_url, descricao).
+- [x] Dados de teste cadastrados.
+- [x] Endpoint GET `/produto` ativo.
 
-### 2. Frontend (Reflex)
-- [x]Criar a função de estado no Reflex para consumir o endpoint de produtos via HTTP (`requests`).
-- [ ]Renderizar a vitrine do e-commerce em grid/cards com imagem, título, marca e preço.
+### 2. Frontend / Integração (Reflex)
+- [x] Função no `state.py` para realizar o `requests.get()` no endpoint do Xano.
+- [ ] Interface gráfica exibindo os cards dos produtos na vitrine.
 
 ## Critérios de Aceite
-1. A interface no Reflex consome e renderiza os produtos cadastrados no Xano.
-2. A listagem reflete as atualizações realizadas no painel do Xano.
-
-## O que NÃO está incluído nesta Change
-- Carrinho de compras persistente.
-- Algoritmo do assistente de recomendação por IA.
-- Autenticação e cadastro de clientes.
+1. O backend responde com o JSON de produtos seguindo o esquema mapeado na Spec.
+2. A aplicação Python carrega e armazena os dados no estado sem erros de conexão.
