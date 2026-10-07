@@ -2,18 +2,25 @@ import reflex as rx
 import requests
 
 class ProductState(rx.State):
-    # Lista onde guardaremos os produtos do Suplementa+ trazidos do Xano
     produtos: list[dict] = []
+    categorias: list[dict] = []
+    categoria_selecionada: str = "Todas"
 
-    def carregar_produtos(self):
-        url_xano = "https://x8ki-let1-twmt.n7.xano.io/api:vForgZRM/produto"
+    def carregar_dados(self):
+        url_produtos = "https://x8ki-letl-twmt.n7.xano.io/api:vForgZRM/produto"
+        url_categorias = "https://x8ki-letl-twmt.n7.xano.io/api:vForgZRM/categoria"
         
         try:
-            resposta = requests.get(url_xano)
-            if resposta.status_code == 200:
-                self.produtos = resposta.json()
-                print("Produtos do Suplementa+ carregados do Xano!")
-            else:
-                print(f"Erro no Xano: Status {resposta.status_code}")
+            # Busca produtos
+            res_prod = requests.get(url_produtos)
+            if res_prod.status_code == 200:
+                self.produtos = res_prod.json()
+            
+            # Busca categorias
+            res_cat = requests.get(url_categorias)
+            if res_cat.status_code == 200:
+                self.categorias = res_cat.json()
+                
+            print("Dados carregados do Xano com sucesso!")
         except Exception as e:
-            print(f"Erro de conexão com o Xano: {e}")
+            print(f"Erro ao carregar dados do Xano: {e}")
