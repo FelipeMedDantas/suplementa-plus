@@ -1,17 +1,28 @@
-# Proposal: Setup do Catálogo e Integração Xano (Change 01)
+# Proposal: Catálogo e Integração Xano (Change 01)
 
-## Contexto & Motivação
+## Why
+
 A plataforma Suplementa+ necessita de uma vitrine inicial funcional para exibir suplementos alimentares por categoria, permitindo aos utilizadores visualizar produtos cadastrados em tempo real através do backend Xano.
 
-## Objetivo
-Implementar a arquitetura base do e-commerce integrando o frontend Reflex (Python) com os endpoints REST do Xano para listagem de categorias e produtos.
+## What Changes
 
-## Escopo da Mudança
-- Configuração do banco de dados no Xano (tabelas `categoria` e `produto`).
-- Criação das rotas REST de consulta (`GET /categoria`, `GET /produto`).
-- Implementação da gestão de estado no Reflex (`state.py`).
-- Construção da interface responsiva da vitrine (`projeto_suplementos.py`).
+- Disponibilizar categorias e produtos consultáveis no catálogo a partir dos endpoints existentes no Xano.
+- Exibir categorias e produtos numa vitrine responsiva com dados de preço e disponibilidade.
+- Tratar falhas de comunicação com o serviço de dados sem derrubar a página.
+- Preservar preços com precisão decimal e impedir que produtos sem estoque sejam usados em simulações.
 
-## Limitações & Fora de Escopo
-- Autenticação de utilizadores (diferida para alterações futuras).
-- Processamento real de pagamentos.
+## Capabilities
+
+### New Capabilities
+
+Nenhuma.
+
+### Modified Capabilities
+
+- `catalog`: definir o comportamento observável do catálogo, incluindo categorias, atributos de produtos, exibição, disponibilidade, preços e falhas de carregamento.
+
+## Impact
+
+- **Xano:** tabelas `categoria` e `produto`, com endpoints de consulta `GET /categoria` e `GET /produto`.
+- **Reflex:** estado de catálogo em `state.py` e vitrine em `projeto_suplementos/projeto_suplementos.py`.
+- **Escopo:** autenticação e processamento de pagamentos permanecem fora desta mudança.
