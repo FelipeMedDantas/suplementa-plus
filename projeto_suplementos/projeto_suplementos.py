@@ -25,7 +25,7 @@ def card_produto(produto: dict) -> rx.Component:
             rx.heading(nome_produto(produto), size="4", weight="bold"),
             rx.text(produto["descricao"], size="2", color="gray"),
             rx.hstack(
-                rx.text(f"R$ {produto['preco']:.2f}", size="5", weight="bold", color="green"),
+                rx.text(f"R$ {produto['preco_base']:.2f}", size="5", weight="bold", color="green"),
                 rx.button("Adicionar", color_scheme="green", variant="soft"),
                 justify="between",
                 align="center",
@@ -102,29 +102,108 @@ def painel_assistente() -> rx.Component:
                 ProductState.produtos_recomendados.length() > 0,
                 rx.vstack(
                     rx.divider(),
-                    rx.foreach(
-                        ProductState.produtos_recomendados,
-                        lambda produto: rx.hstack(
-                            rx.vstack(
-                                rx.text(nome_produto(produto), weight="bold"),
-                                rx.text(produto["marca"], color="gray"),
-                                align="start",
-                                spacing="1",
+                    rx.grid(
+                        rx.foreach(
+                            ProductState.produtos_recomendados_visualizacao,
+                            lambda produto: rx.card(
+                                rx.vstack(
+                                    rx.image(
+                                        src=produto["imagem"],
+                                        alt=nome_produto(produto),
+                                        height="150px",
+                                        width="100%",
+                                        object_fit="contain",
+                                        border_radius="md",
+                                    ),
+                                    rx.cond(
+                                        produto["is_primary"],
+                                        rx.badge(
+                                            "Recomendação Principal",
+                                            color_scheme="orange",
+                                            variant="solid",
+                                        ),
+                                        rx.cond(
+                                            produto["is_alternative"],
+                                            rx.badge(
+                                                "Opção Alternativa",
+                                                color_scheme="blue",
+                                                variant="soft",
+                                            ),
+                                            rx.fragment(),
+                                        ),
+                                    ),
+                                    rx.hstack(
+                                        rx.vstack(
+                                            rx.heading(
+                                                nome_produto(produto),
+                                                size="4",
+                                            ),
+                                            rx.text(
+                                                produto["marca"],
+                                                size="2",
+                                                color="gray",
+                                            ),
+                                            align="start",
+                                            spacing="1",
+                                        ),
+                                        rx.badge(
+                                            "R$ ",
+                                            produto["preco_base"],
+                                            color_scheme="green",
+                                            variant="soft",
+                                        ),
+                                        justify="between",
+                                        align="center",
+                                        width="100%",
+                                    ),
+                                    rx.text(
+                                        produto["descricao"],
+                                        size="3",
+                                        color="gray",
+                                        line_height="1.6",
+                                    ),
+                                    rx.divider(),
+                                    rx.text(
+                                        produto["variacoes_texto"],
+                                        size="2",
+                                        color="gray",
+                                    ),
+                                    align="start",
+                                    spacing="3",
+                                    width="100%",
+                                ),
+                                width="100%",
+                                padding="4",
+                                border_radius="lg",
+                                border="1px solid",
+                                border_color="gray.5",
+                                box_shadow="sm",
                             ),
-                            rx.text("R$ ", produto["preco"]),
-                            justify="between",
-                            width="100%",
                         ),
+                        columns=rx.breakpoints(
+                            initial="1",
+                            sm="2",
+                            lg="3",
+                        ),
+                        spacing="4",
+                        width="100%",
                     ),
                     rx.divider(),
                     rx.hstack(
-                        rx.text("Total da recomendação", weight="bold"),
+                        rx.text(
+                            rx.cond(
+                                ProductState.recomendacao_com_alternativa,
+                                "Preço da recomendação principal",
+                                "Total da recomendação",
+                            ),
+                            weight="bold",
+                        ),
                         rx.text("R$ ", ProductState.total_recomendado, weight="bold"),
                         justify="between",
                         width="100%",
                     ),
                     width="100%",
-                    spacing="3",
+                    spacing="4",
                 ),
                 rx.fragment(),
             ),

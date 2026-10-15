@@ -16,7 +16,7 @@ def card_produto(produto: dict) -> rx.Component:
             rx.heading(produto["nome"], size="4", weight="bold"),
             rx.text(produto["descricao"], size="2", color="gray"),
             rx.hstack(
-                rx.text(f"R$ {produto['preco']:.2f}", size="5", weight="bold", color="green"),
+                rx.text(f"R$ {produto['preco_base']:.2f}", size="5", weight="bold", color="green"),
                 rx.button("Adicionar", color_scheme="green", variant="soft"),
                 justify="between",
                 align="center",

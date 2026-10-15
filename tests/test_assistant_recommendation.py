@@ -1,221 +1,277 @@
 import unittest
 from decimal import Decimal
 
-from state import available_objectives, build_recommendation
+from state import (
+    _build_recommendation_details,
+    _format_variations,
+    available_objectives,
+    build_recommendation,
+)
+
+
+def product(
+    product_id,
+    category_id,
+    price,
+    tags,
+    *,
+    stock=1,
+    name=None,
+    variations=None,
+):
+    return {
+        "id": product_id,
+        "nome": name or f"Produto {product_id}",
+        "marca": "Suplementa+",
+        "categoria_id": category_id,
+        "preco_base": price,
+        "estoque": stock,
+        "descricao": f"Descrição {product_id}",
+        "imagem": f"https://example.com/{product_id}.png",
+        "objetivo_tags": tags,
+        "variacoes": variations
+        if variations is not None
+        else {"tamanhos": [{"nome": "Padrão", "preco": "999.00"}]},
+    }
 
 
 class AssistantRecommendationTests(unittest.TestCase):
-    def setUp(self):
-        self.products = [
-            {
-                "id": 1,
-                "nome": "Whey",
-                "objetivo_tag": "Ganho de massa",
-                "estoque": 3,
-                "preco": "79.90",
-            },
-            {
-                "id": 2,
-                "nome": "Creatina",
-                "objetivo_tag": "Ganho de massa",
-                "estoque": 2,
-                "preco": "39.90",
-            },
-            {
-                "id": 3,
-                "nome": "Cafeína",
-                "objetivo_tag": "Emagrecimento",
-                "estoque": 0,
-                "preco": "29.90",
-            },
-            {
-                "id": 4,
-                "nome": "Vitamina",
-                "objetivo_tag": "Emagrecimento",
-                "estoque": 4,
-                "preco": "19.90",
-            },
-        ]
-
     def test_available_objectives_are_distinct_and_in_stock(self):
-        self.products.append(
-            {
-                "id": 5,
-                "nome": "Whey extra",
-                "objetivo_tag": "Ganho de massa",
-                "estoque": 1,
-                "preco": "55.00",
-            }
-        )
-        self.products.append(
-            {
-                "id": 6,
-                "nome": "Produto sem objetivo",
-                "objetivo_tag": " ",
-                "estoque": 1,
-                "preco": "10.00",
-            }
-        )
-
-        self.assertEqual(
-            available_objectives(self.products),
-            ["Ganho de massa", "Emagrecimento"],
-        )
-
-    def test_uses_xano_tags_and_does_not_infer_objectives_from_product_ids(self):
         products = [
-            {
-                "id": 1,
-                "Nome": "Whey Protein Concentrate 1kg Natural",
-                "objetivo_tag": "Hipertrofia",
-                "estoque": 15,
-                "preco": 179.9,
-            },
-            {
-                "id": 2,
-                "Nome": "Creatina monoidratada 300g",
-                "objetivo_tag": "Hipertrofia",
-                "estoque": 8,
-                "preco": 39.9,
-            },
-            {
-                "id": 3,
-                "Nome": "Whey Protein colágeno morango",
-                "objetivo_tag": "",
-                "estoque": 30,
-                "preco": 89.9,
-            },
-            {
-                "id": 4,
-                "Nome": "Omega 3",
-                "objetivo_tag": "",
-                "estoque": 20,
-                "preco": 59.9,
-            },
+            product(1, 1, "20.00", ["Massa", "Saúde", "Massa"]),
+            product(2, 2, "30.00", ["Saúde", "Emagrecimento"]),
+            product(3, 3, "25.00", ["Sem estoque"], stock=0),
+            product(4, 4, "20.00", "Não é uma lista"),
+            product(5, 5, "20.00", [" ", None, 1]),
         ]
 
         self.assertEqual(
             available_objectives(products),
-            ["Hipertrofia"],
+            ["Massa", "Saúde", "Emagrecimento"],
         )
-        recommended, total = build_recommendation(
-            products,
-            "Hipertrofia",
-            "220",
-        )
+
+    def test_selects_three_categories_by_total_tag_coverage(self):
+        products = [
+            product(1, 1, "50.00", ["Massa", "Força"]),
+            product(2, 2, "40.00", ["Massa", "Força", "Recuperação"]),
+            product(3, 3, "35.00", ["Massa"]),
+            product(
+                4,
+                4,
+                "30.00",
+                ["Massa", "Força", "Recuperação", "Saúde"],
+            ),
+        ]
+
+        recommended, total = build_recommendation(products, "Massa", "150")
+
+        self.assertEqual([item["id"] for item in recommended], [1, 2, 4])
+        self.assertEqual(total, Decimal("120.00"))
         self.assertEqual(
-            [product["id"] for product in recommended],
-            [1, 2],
+            len({item["categoria_id"] for item in recommended}),
+            len(recommended),
         )
-        self.assertEqual(total, Decimal("219.8"))
+        self.assertLessEqual(total, Decimal("150"))
 
-        with self.assertRaisesRegex(ValueError, "objetivo"):
-            build_recommendation(products, "Saúde geral", "100")
+    def test_breaks_equal_coverage_by_highest_total_base_price(self):
+        products = [
+            product(1, 1, "20.00", ["Massa"]),
+            product(2, 2, "30.00", ["Massa"]),
+            product(3, 3, "40.00", ["Massa"]),
+            product(4, 4, "50.00", ["Massa"]),
+        ]
 
-        untagged_products = [products[2], products[3]]
-        self.assertEqual(available_objectives(untagged_products), [])
-        with self.assertRaisesRegex(ValueError, "objetivo"):
-            build_recommendation(untagged_products, "Saúde geral", "100")
+        recommended, total = build_recommendation(products, "Massa", "160")
+
+        self.assertEqual([item["id"] for item in recommended], [2, 3, 4])
+        self.assertEqual(total, Decimal("120.00"))
+
+    def test_uses_catalog_order_for_full_kit_ties(self):
+        products = [
+            product(1, 1, "20.00", ["Massa"]),
+            product(2, 1, "20.00", ["Massa"]),
+            product(3, 2, "20.00", ["Massa"]),
+            product(4, 3, "20.00", ["Massa"]),
+        ]
+
+        recommended, _ = build_recommendation(products, "Massa", "100")
+
+        self.assertEqual([item["id"] for item in recommended], [1, 3, 4])
+
+    def test_falls_back_to_two_products_when_no_trio_fits(self):
+        products = [
+            product(1, 1, "50.00", ["Massa"]),
+            product(2, 2, "50.00", ["Massa"]),
+            product(3, 3, "50.00", ["Massa"]),
+        ]
+
+        recommended, total = build_recommendation(products, "Massa", "100")
+
+        self.assertEqual([item["id"] for item in recommended], [1, 2])
+        self.assertEqual(total, Decimal("100.00"))
+
+    def test_falls_back_to_two_single_product_options_when_no_pair_fits(self):
+        products = [
+            product(1, 1, "60.00", ["Massa"]),
+            product(2, 2, "60.00", ["Massa", "Força"]),
+        ]
+
+        recommended, total = build_recommendation(products, "Massa", "100")
+
+        self.assertEqual([item["id"] for item in recommended], [2, 1])
+        self.assertEqual(total, Decimal("60.00"))
+
+    def test_marks_individual_fallback_as_primary_and_alternative(self):
+        products = [
+            product(1, 1, "90.00", ["Massa"]),
+            product(2, 2, "55.00", ["Massa", "Força"]),
+        ]
+
+        recommended, total, has_alternative = _build_recommendation_details(
+            products,
+            "Massa",
+            "100",
+        )
+
+        self.assertEqual([item["id"] for item in recommended], [2, 1])
+        self.assertEqual(total, Decimal("55.00"))
+        self.assertTrue(has_alternative)
+
+    def test_rejects_products_over_individual_sixty_percent_limit(self):
+        products = [
+            product(1, 1, "60.01", ["Massa"]),
+            product(2, 2, "90.00", ["Massa"]),
+        ]
+
+        recommended, total = build_recommendation(products, "Massa", "100")
+
+        self.assertEqual([item["id"] for item in recommended], [2, 1])
+        self.assertEqual(total, Decimal("90.00"))
+
+    def test_one_product_fallback_returns_one_option_if_no_alternative_exists(self):
+        products = [
+            product(1, 1, "90.00", ["Massa"]),
+            product(2, 2, "110.00", ["Massa", "Força"]),
+        ]
+
+        recommended, total = build_recommendation(products, "Massa", "100")
+
+        self.assertEqual([item["id"] for item in recommended], [1])
+        self.assertEqual(total, Decimal("90.00"))
+
+    def test_sixty_percent_limit_applies_only_to_multi_product_kits(self):
+        products = [
+            product(1, 1, "90.00", ["Massa"]),
+            product(2, 2, "40.00", ["Massa"]),
+            product(3, 3, "30.00", ["Massa"]),
+        ]
+
+        recommended, total = build_recommendation(products, "Massa", "100")
+
+        self.assertEqual([item["id"] for item in recommended], [2, 3])
+        self.assertEqual(total, Decimal("70.00"))
+
+    def test_filters_stock_objective_and_missing_category(self):
+        products = [
+            product(1, 1, "20.00", ["Outro objetivo"]),
+            product(2, 2, "20.00", ["Massa"], stock=0),
+            product(3, None, "20.00", ["Massa"]),
+            product(4, "", "20.00", ["Massa"]),
+        ]
+
+        recommended, total = build_recommendation(products, "Massa", "100")
+
+        self.assertEqual(recommended, [])
+        self.assertEqual(total, Decimal("0.00"))
+
+    def test_returns_complete_product_and_uses_only_base_price(self):
+        variations = {
+            "tamanhos": [
+                {"nome": "Grande", "preco": "900.00"},
+                {"nome": "Pequeno", "preco": "500.00"},
+            ]
+        }
+        item = product(1, 1, "40.00", ["Massa"], variations=variations)
+
+        recommended, total = build_recommendation([item], "Massa", "70")
+
+        self.assertEqual(recommended, [item])
+        self.assertEqual(recommended[0]["imagem"], item["imagem"])
+        self.assertEqual(recommended[0]["descricao"], item["descricao"])
+        self.assertIs(recommended[0]["variacoes"], variations)
+        self.assertEqual(total, Decimal("40.00"))
+
+    def test_formats_variations_as_readable_options(self):
+        item = product(
+            1,
+            1,
+            "40.00",
+            ["Massa"],
+            variations=[
+                {"sabor": "Chocolate", "tamanho": "1kg"},
+                {"sabor": "Morango", "tamanho": "1kg"},
+                {"sabor": "Chocolate", "tamanho": "1kg"},
+            ],
+        )
+
+        self.assertEqual(
+            _format_variations(item["variacoes"]),
+            "Opções: Chocolate (1kg), Morango (1kg)",
+        )
+
+    def test_normalizes_current_xano_aliases_without_dropping_original_fields(self):
+        variations = [{"sabor": "Laranja", "preco": 999.00}]
+        legacy_product = {
+            "id": 7,
+            "Nome": "Produto legado",
+            "marca": "Marca",
+            "categoria_id": 5,
+            "preco_base": "40.00",
+            "estoque": 4,
+            "descricao": "Descrição do produto legado",
+            "imagem_url": "https://example.com/legacy.png",
+            "objetivo_tag": ["Massa", "Força"],
+            "variacoes": variations,
+        }
+
+        recommended, total = build_recommendation(
+            [legacy_product],
+            "Massa",
+            "70",
+        )
+
+        self.assertEqual(len(recommended), 1)
+        normalized = recommended[0]
+        self.assertEqual(normalized["objetivo_tags"], ["Massa", "Força"])
+        self.assertEqual(normalized["nome"], legacy_product["Nome"])
+        self.assertEqual(normalized["imagem"], legacy_product["imagem_url"])
+        self.assertEqual(normalized["Nome"], legacy_product["Nome"])
+        self.assertEqual(normalized["imagem_url"], legacy_product["imagem_url"])
+        self.assertIs(normalized["variacoes"], variations)
+        self.assertEqual(total, Decimal("40.00"))
 
     def test_rejects_missing_objective_and_invalid_budget(self):
+        products = [product(1, 1, "20.00", ["Massa"])]
         for objective, budget in (
             ("", "100"),
-            ("Ganho de massa", ""),
-            ("Ganho de massa", "abc"),
-            ("Ganho de massa", "0"),
-            ("Ganho de massa", "-1"),
+            ("Outro", "100"),
+            ("Massa", ""),
+            ("Massa", "abc"),
+            ("Massa", "0"),
+            ("Massa", "-1"),
         ):
             with self.subTest(objective=objective, budget=budget):
                 with self.assertRaises(ValueError):
-                    build_recommendation(self.products, objective, budget)
+                    build_recommendation(products, objective, budget)
 
-    def test_recommends_matching_products_without_exceeding_budget(self):
-        products, total = build_recommendation(
-            self.products,
-            "Ganho de massa",
-            "100",
-        )
-
-        self.assertEqual([product["nome"] for product in products], ["Whey"])
-        self.assertEqual(total, Decimal("79.90"))
-        self.assertLessEqual(total, Decimal("100"))
-
-    def test_skips_unaffordable_product_and_checks_later_products(self):
+    def test_invalid_base_price_fails_without_partial_recommendation(self):
         products = [
-            {
-                "id": 1,
-                "nome": "Produto caro",
-                "objetivo_tag": "Ganho de massa",
-                "estoque": 1,
-                "preco": "110.00",
-            },
-            {
-                "id": 2,
-                "nome": "Produto acessível",
-                "objetivo_tag": "Ganho de massa",
-                "estoque": 1,
-                "preco": "60.00",
-            },
-            {
-                "id": 3,
-                "nome": "Produto posterior",
-                "objetivo_tag": "Ganho de massa",
-                "estoque": 1,
-                "preco": "40.00",
-            },
+            product(1, 1, "25.00", ["Massa"]),
+            product(2, 2, "indisponível", ["Massa"]),
         ]
 
-        recommended, total = build_recommendation(
-            products,
-            "Ganho de massa",
-            "100",
-        )
-
-        self.assertEqual(
-            [product["nome"] for product in recommended],
-            ["Produto acessível", "Produto posterior"],
-        )
-        self.assertEqual(total, Decimal("100.00"))
-
-    def test_excludes_out_of_stock_and_other_objectives(self):
-        products, _ = build_recommendation(
-            self.products,
-            "Emagrecimento",
-            "100",
-        )
-
-        self.assertEqual([product["nome"] for product in products], ["Vitamina"])
-
-    def test_returns_no_products_when_none_fit_budget(self):
-        products, total = build_recommendation(
-            self.products,
-            "Ganho de massa",
-            "10",
-        )
-
-        self.assertEqual(products, [])
-        self.assertEqual(total, Decimal("0.00"))
-
-    def test_invalid_price_fails_without_partial_recommendation(self):
-        products = [
-            {
-                "id": 1,
-                "nome": "Produto válido",
-                "objetivo_tag": "Ganho de massa",
-                "estoque": 1,
-                "preco": "25.00",
-            },
-            {
-                "id": 2,
-                "nome": "Produto com preço inválido",
-                "objetivo_tag": "Ganho de massa",
-                "estoque": 1,
-                "preco": "indisponível",
-            },
-        ]
-
-        with self.assertRaisesRegex(ValueError, "preço"):
-            build_recommendation(products, "Ganho de massa", "100")
+        with self.assertRaisesRegex(ValueError, "preço base"):
+            build_recommendation(products, "Massa", "100")
 
 
 if __name__ == "__main__":
