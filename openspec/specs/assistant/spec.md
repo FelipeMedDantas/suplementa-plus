@@ -102,3 +102,114 @@ O sistema MUST selecionar apenas produtos com estoque positivo cujo `objetivo_ta
 #### Scenario: Nenhum produto elegível cabe no orçamento
 - **WHEN** nenhum produto correspondente, em estoque e de categoria válida pode ser incluído respeitando o limite individual e o orçamento máximo
 - **THEN** o assistente informa que não há recomendações disponíveis e não sugere um produto fora do limite
+
+### Requirement: REQ-03 - Seleção de restrições do utilizador
+O assistente MUST permitir ao utilizador selecionar zero ou mais restrições de saúde ou alimentares antes de solicitar uma recomendação.
+
+#### Scenario: Opções de restrição disponíveis
+- **WHEN** o utilizador abre o formulário do assistente
+- **THEN** pode selecionar “Intolerância à Lactose”, “Diabetes (Restrição de Açúcar)” e “Vegano (Restrição de Origem Animal)”, correspondentes respectivamente às tags “Lactose”, “Açúcar” e “Origem Animal” do catálogo
+
+#### Scenario: Utilizador sem restrições
+- **WHEN** o utilizador não seleciona nenhuma restrição
+- **THEN** o assistente gera a recomendação aplicando as regras vigentes sem excluir produtos por alerta de restrição
+
+#### Scenario: Alteração de restrições após uma recomendação
+- **WHEN** o utilizador altera as restrições selecionadas depois de obter uma recomendação
+- **THEN** o resultado anterior é invalidado e o assistente exige uma nova solicitação para gerar uma recomendação com os critérios atualizados
+
+### Requirement: REQ-04 - Exclusão de produtos incompatíveis com restrições
+O assistente MUST excluir, antes de classificar ou montar kits, qualquer produto cujo array `alertas_restricao` contenha uma tag correspondente a uma restrição selecionada pelo utilizador.
+
+#### Scenario: Produto contém alerta correspondente
+- **WHEN** o utilizador seleciona uma ou mais restrições e um produto tem em `alertas_restricao` uma tag correspondente a qualquer uma delas
+- **THEN** o produto é removido dos candidatos e não pode aparecer em nenhuma recomendação ou alternativa individual
+
+#### Scenario: Produto contém somente alertas não selecionados
+- **WHEN** o produto tem alertas em `alertas_restricao`, mas nenhum corresponde às restrições selecionadas
+- **THEN** o produto permanece elegível para as demais regras de objetivo, estoque, categoria e orçamento
+
+#### Scenario: Campo de alertas ausente ou inválido
+- **WHEN** o utilizador selecionou restrições e um produto tem `alertas_restricao` ausente, não representado como array JSON ou sem tags válidas
+- **THEN** o produto é tratado como sem alertas e não é excluído por essa regra
+
+#### Scenario: Alertas não são convertidos em restrições
+- **WHEN** um produto contém alertas de restrição no catálogo
+- **THEN** o assistente não os interpreta como restrições do utilizador nem altera a seleção desse utilizador sem uma opção correspondente ter sido marcada
+
+#### Scenario: Proteção de restrições preserva as regras do kit
+- **WHEN** produtos incompatíveis são excluídos por restrições selecionadas
+- **THEN** o assistente monta o resultado restante aplicando as regras vigentes de Kit Balancer, diversidade estrita por `categoria_id` e limite de orçamento
+
+#### Scenario: Nenhum produto compatível permanece
+- **WHEN** todos os produtos que correspondem ao objetivo e têm estoque são excluídos pelas restrições selecionadas ou pelas demais regras vigentes
+- **THEN** o assistente informa que não há recomendações disponíveis e não sugere um produto incompatível
+
+### Requirement: REQ-05 - Justificativa individual da recomendação
+O assistente MUST apresentar para cada produto uma justificativa determinística baseada na categoria e no objetivo selecionado, sem mencionar orçamento, saldo, combinação ou kit.
+
+#### Scenario: Benefício correspondente à categoria
+- **WHEN** o produto pertence a uma das categorias mapeadas para justificativas
+- **THEN** o texto descreve em linguagem cautelosa a função geral associada à categoria e relaciona-a ao objetivo selecionado, sem prometer resultados individuais
+
+#### Scenario: Categoria identificada por ID ou nome
+- **WHEN** a categoria pode ser identificada pelo `categoria_id` ou pelo nome da categoria
+- **THEN** o assistente usa essa categoria para selecionar o texto de benefício correspondente
+
+#### Scenario: Categoria sem mapeamento de benefício
+- **WHEN** a categoria do produto não corresponde a uma categoria mapeada
+- **THEN** o assistente apresenta uma justificativa neutra com a categoria e o objetivo, sem inventar benefícios específicos
+
+#### Scenario: Justificativa de acessório
+- **WHEN** o produto pertence à categoria de acessórios
+- **THEN** a justificativa descreve sua função prática sem atribuir um benefício fisiológico ou depender de um objetivo específico
+
+#### Scenario: Restrições selecionadas e alertas válidos
+- **WHEN** o utilizador seleciona restrições e o produto tem uma lista válida de alertas sem correspondência com as restrições selecionadas
+- **THEN** a justificativa informa que os alertas cadastrados não indicam correspondência, sem garantir segurança ou ausência de outros componentes
+
+#### Scenario: Restrições selecionadas e alertas indisponíveis
+- **WHEN** o utilizador seleciona restrições e os alertas do produto estão ausentes ou inválidos
+- **THEN** a justificativa informa que não é possível confirmar a correspondência nem garantir segurança
+
+### Requirement: REQ-06 - Resumo financeiro da recomendação
+O assistente MUST apresentar o orçamento informado, o total da recomendação principal e o saldo restante, calculados com `preco_base` e formatados em reais com duas casas decimais.
+
+#### Scenario: Resumo de um kit recomendado
+- **WHEN** o assistente gera uma recomendação dentro do orçamento
+- **THEN** apresenta o orçamento informado, a soma de `preco_base` dos produtos do kit e o saldo calculado como orçamento menos total
+
+#### Scenario: Resumo com produto principal e alternativa
+- **WHEN** o resultado contém recomendação principal e alternativa individual
+- **THEN** o total e o saldo do resumo correspondem apenas à recomendação principal e a alternativa não é somada ao kit
+
+#### Scenario: Nenhuma recomendação disponível
+- **WHEN** o orçamento é válido, mas nenhum produto pode ser recomendado após os filtros
+- **THEN** o resumo apresenta total recomendado igual a R$ 0,00 e saldo restante igual ao orçamento informado
+
+#### Scenario: Valores monetários apresentados
+- **WHEN** o resumo financeiro é exibido
+- **THEN** orçamento, total e saldo usam o formato monetário brasileiro `R$` com duas casas decimais
+
+### Requirement: REQ-07 - Aviso de responsabilidade de saúde
+O assistente MUST exibir o aviso “Consulte um profissional de saúde ou nutricionista antes de ingerir qualquer suplemento” sempre que o painel do assistente estiver aberto.
+
+#### Scenario: Aviso visível antes da recomendação
+- **WHEN** o painel do assistente está aberto antes de gerar uma recomendação
+- **THEN** o aviso de saúde permanece visível
+
+#### Scenario: Aviso visível com recomendação ou sem resultados
+- **WHEN** o painel do assistente está aberto e existe uma recomendação ou nenhum produto compatível foi encontrado
+- **THEN** o aviso de saúde permanece visível junto ao conteúdo do assistente
+
+#### Scenario: Destaque quando existem restrições selecionadas
+- **WHEN** o painel do assistente está aberto e uma ou mais restrições da Change 04 estão selecionadas
+- **THEN** o aviso recebe destaque visual de alerta, ícone de atenção e texto em negrito
+
+#### Scenario: Aviso sem restrições selecionadas
+- **WHEN** o painel do assistente está aberto e nenhuma restrição está selecionada
+- **THEN** o aviso continua visível, sem o destaque adicional condicionado às restrições
+
+#### Scenario: Aviso não substitui orientação profissional
+- **WHEN** o aviso é apresentado
+- **THEN** a interface não o descreve como diagnóstico, avaliação clínica nem garantia de segurança do produto

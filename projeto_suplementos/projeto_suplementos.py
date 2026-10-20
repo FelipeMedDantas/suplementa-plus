@@ -48,6 +48,36 @@ def painel_assistente() -> rx.Component:
                 "uma seleção de produtos disponíveis."
             ),
             rx.cond(
+                ProductState.restricoes_selecionadas.length() > 0,
+                rx.callout(
+                    rx.hstack(
+                        rx.text("⚠️", aria_hidden="true"),
+                        rx.text(
+                            "Consulte um profissional de saúde ou nutricionista "
+                            "antes de ingerir qualquer suplemento.",
+                            weight="bold",
+                        ),
+                        align="center",
+                        spacing="2",
+                    ),
+                    color_scheme="red",
+                    width="100%",
+                ),
+                rx.callout(
+                    rx.hstack(
+                        rx.text("ℹ️", aria_hidden="true"),
+                        rx.text(
+                            "Consulte um profissional de saúde ou nutricionista "
+                            "antes de ingerir qualquer suplemento."
+                        ),
+                        align="center",
+                        spacing="2",
+                    ),
+                    color_scheme="blue",
+                    width="100%",
+                ),
+            ),
+            rx.cond(
                 ProductState.objetivos_disponiveis.length() == 0,
                 rx.text(
                     "Nenhum produto em estoque possui um objetivo cadastrado no catálogo.",
@@ -82,6 +112,38 @@ def painel_assistente() -> rx.Component:
                 value=ProductState.orcamento_input,
                 on_change=ProductState.atualizar_orcamento,
                 width="100%",
+            ),
+            rx.heading("Restrições de saúde ou alimentação", size="3"),
+            rx.text(
+                "Marque todas as restrições que deseja considerar. "
+                "Produtos com alertas correspondentes serão excluídos."
+            ),
+            rx.checkbox(
+                text="Intolerância à Lactose",
+                checked=ProductState.restricoes_selecionadas.contains(
+                    "lactose"
+                ),
+                on_change=lambda checked: ProductState.atualizar_restricao(
+                    "lactose", checked
+                ),
+            ),
+            rx.checkbox(
+                text="Diabetes (Restrição de Açúcar)",
+                checked=ProductState.restricoes_selecionadas.contains(
+                    "acucar"
+                ),
+                on_change=lambda checked: ProductState.atualizar_restricao(
+                    "acucar", checked
+                ),
+            ),
+            rx.checkbox(
+                text="Vegano (Restrição de Origem Animal)",
+                checked=ProductState.restricoes_selecionadas.contains(
+                    "origem_animal"
+                ),
+                on_change=lambda checked: ProductState.atualizar_restricao(
+                    "origem_animal", checked
+                ),
             ),
             rx.button(
                 "Gerar recomendação",
@@ -162,6 +224,27 @@ def painel_assistente() -> rx.Component:
                                         color="gray",
                                         line_height="1.6",
                                     ),
+                                    rx.box(
+                                        rx.vstack(
+                                            rx.text(
+                                                "Por que foi recomendado",
+                                                size="2",
+                                                weight="bold",
+                                            ),
+                                            rx.text(
+                                                produto["justificativa"],
+                                                size="2",
+                                                line_height="1.5",
+                                            ),
+                                            align="start",
+                                            spacing="1",
+                                            width="100%",
+                                        ),
+                                        padding="3",
+                                        border_radius="md",
+                                        background="gray.2",
+                                        width="100%",
+                                    ),
                                     rx.divider(),
                                     rx.text(
                                         produto["variacoes_texto"],
@@ -188,22 +271,49 @@ def painel_assistente() -> rx.Component:
                         spacing="4",
                         width="100%",
                     ),
-                    rx.divider(),
-                    rx.hstack(
-                        rx.text(
-                            rx.cond(
-                                ProductState.recomendacao_com_alternativa,
-                                "Preço da recomendação principal",
-                                "Total da recomendação",
+                    width="100%",
+                    spacing="4",
+                ),
+                rx.fragment(),
+            ),
+            rx.cond(
+                ProductState.recomendacao_processada,
+                rx.card(
+                    rx.vstack(
+                        rx.heading("Resumo financeiro", size="3"),
+                        rx.hstack(
+                            rx.text("Orçamento informado"),
+                            rx.text(
+                                ProductState.resumo_financeiro["orcamento"],
+                                weight="bold",
                             ),
-                            weight="bold",
+                            justify="between",
+                            width="100%",
                         ),
-                        rx.text("R$ ", ProductState.total_recomendado, weight="bold"),
-                        justify="between",
+                        rx.hstack(
+                            rx.text("Total do kit recomendado"),
+                            rx.text(
+                                ProductState.resumo_financeiro["total"],
+                                weight="bold",
+                            ),
+                            justify="between",
+                            width="100%",
+                        ),
+                        rx.hstack(
+                            rx.text("Saldo restante"),
+                            rx.text(
+                                ProductState.resumo_financeiro["saldo"],
+                                weight="bold",
+                            ),
+                            justify="between",
+                            width="100%",
+                        ),
+                        align="start",
+                        spacing="3",
                         width="100%",
                     ),
                     width="100%",
-                    spacing="4",
+                    padding="4",
                 ),
                 rx.fragment(),
             ),
