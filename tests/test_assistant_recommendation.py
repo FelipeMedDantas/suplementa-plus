@@ -4,7 +4,9 @@ from types import SimpleNamespace
 
 from state import (
     ProductState,
+    _cart_totals,
     _build_recommendation_details,
+    _build_cart_item,
     _financial_summary,
     _format_brl,
     _recommendation_justification,
@@ -420,6 +422,531 @@ class AssistantRecommendationTests(unittest.TestCase):
         self.assertEqual(
             _format_variations(item["variacoes"]),
             "Opções: Chocolate (1kg), Morango (1kg)",
+        )
+
+    def test_builds_cart_item_using_variation_price_when_present(self):
+        item = product(
+            1,
+            1,
+            "40.00",
+            ["Massa"],
+            variations=[{"sabor": "Chocolate", "tamanho": "1kg", "preco": "49.90"}],
+        )
+
+        cart_item = _build_cart_item(item, item["variacoes"][0])
+
+        self.assertEqual(cart_item["id"], 1)
+        self.assertEqual(cart_item["nome"], "Produto 1")
+        self.assertEqual(cart_item["imagem"], "https://example.com/1.png")
+        self.assertEqual(cart_item["preco_unitario"], "49.90")
+        self.assertEqual(cart_item["quantidade"], 1)
+        self.assertEqual(cart_item["variacao_texto"], "Chocolate (1kg)")
+
+    def test_builds_cart_item_using_base_price_when_variation_price_is_missing(self):
+        item = product(
+            1,
+            1,
+            "40.00",
+            ["Massa"],
+            variations=[{"sabor": "Chocolate", "tamanho": "1kg"}],
+        )
+
+        cart_item = _build_cart_item(item, item["variacoes"][0])
+
+        self.assertEqual(cart_item["preco_unitario"], "40.00")
+
+    def test_builds_cart_item_without_variation(self):
+        item = product(1, 1, "40.00", ["Massa"], variations=[])
+
+        cart_item = _build_cart_item(item)
+
+        self.assertEqual(cart_item["preco_unitario"], "40.00")
+        self.assertEqual(cart_item["variacao"], {})
+        self.assertEqual(cart_item["variacao_texto"], "")
+        self.assertEqual(cart_item["variacoes_disponiveis"], [])
+
+    def test_cart_item_keeps_all_variations_and_selected_index(self):
+        variations = [
+            {"sabor": "Chocolate", "tamanho": "1kg", "preco": "45.00"},
+            {"sabor": "Morango", "tamanho": "1kg", "preco": "46.00"},
+        ]
+        item = product(
+            1,
+            1,
+            "40.00",
+            ["Massa"],
+            variations=variations,
+        )
+
+        cart_item = _build_cart_item(item, variations[1], "1")
+
+        self.assertEqual(cart_item["variacoes_disponiveis"], variations)
+        self.assertEqual(cart_item["variacao_indice"], "1")
+
+
+    def test_rejects_invalid_cart_prices_and_missing_product_id(self):
+        item = product(
+            1,
+            1,
+            "40.00",
+            ["Massa"],
+            variations=[{"nome": "Grande", "preco": "inválido"}],
+        )
+
+        with self.assertRaisesRegex(ValueError, "preço da variação inválido"):
+            _build_cart_item(item, item["variacoes"][0])
+        with self.assertRaisesRegex(ValueError, "preço base inválido"):
+            _build_cart_item({**item, "preco_base": "-1"})
+        with self.assertRaisesRegex(ValueError, "sem ID"):
+            _build_cart_item({**item, "id": None})
+
+    def test_add_to_cart_requires_a_variation_when_options_exist(self):
+        item = product(
+            1,
+            1,
+            "40.00",
+            ["Massa"],
+            variations={"tamanhos": [{"nome": "Grande", "preco": "45.00"}]},
+        )
+        state = SimpleNamespace(
+            produtos_recomendados=[item],
+            variacoes_selecionadas={},
+            carrinho=[],
+            mensagem_carrinho="",
+            carrinho_erro=False,
+        )
+
+        ProductState.adicionar_ao_carrinho.fn(state, "1")
+
+        self.assertEqual(state.carrinho, [])
+        self.assertTrue(state.carrinho_erro)
+        self.assertIn("Selecione uma variação", state.mensagem_carrinho)
+
+    def test_add_to_cart_sums_same_product_and_variation(self):
+        item = product(
+            1,
+            1,
+            "40.00",
+            ["Massa"],
+            variations=[
+                {"sabor": "Chocolate", "preco": "45.00"},
+                {"sabor": "Morango", "preco": "46.00"},
+            ],
+        )
+        state = SimpleNamespace(
+            produtos_recomendados=[item],
+            variacoes_selecionadas={"1": "0"},
+            carrinho=[],
+            mensagem_carrinho="",
+            carrinho_erro=False,
+        )
+
+        ProductState.adicionar_ao_carrinho.fn(state, "1")
+        ProductState.adicionar_ao_carrinho.fn(state, "1")
+
+        self.assertEqual(len(state.carrinho), 1)
+        self.assertEqual(state.carrinho[0]["quantidade"], 2)
+        self.assertEqual(state.carrinho[0]["preco_unitario"], "45.00")
+
+    def test_add_to_cart_keeps_different_variations_in_separate_lines(self):
+        item = product(
+            1,
+            1,
+            "40.00",
+            ["Massa"],
+            variations=[
+                {"sabor": "Chocolate", "preco": "45.00"},
+                {"sabor": "Morango", "preco": "46.00"},
+            ],
+        )
+        state = SimpleNamespace(
+            produtos_recomendados=[item],
+            variacoes_selecionadas={"1": "0"},
+            carrinho=[],
+            mensagem_carrinho="",
+            carrinho_erro=False,
+        )
+
+        ProductState.adicionar_ao_carrinho.fn(state, "1")
+        state.variacoes_selecionadas["1"] = "1"
+        ProductState.adicionar_ao_carrinho.fn(state, "1")
+
+        self.assertEqual(len(state.carrinho), 2)
+        self.assertEqual(
+            [cart_item["variacao"]["sabor"] for cart_item in state.carrinho],
+            ["Chocolate", "Morango"],
+        )
+
+    def test_add_to_cart_without_variations_uses_base_price(self):
+        item = product(1, 1, "40.00", ["Massa"], variations=[])
+        state = SimpleNamespace(
+            produtos_recomendados=[item],
+            variacoes_selecionadas={},
+            carrinho=[],
+            mensagem_carrinho="",
+            carrinho_erro=False,
+        )
+
+        ProductState.adicionar_ao_carrinho.fn(state, "1")
+
+        self.assertEqual(state.carrinho[0]["preco_unitario"], "40.00")
+        self.assertEqual(state.carrinho[0]["quantidade"], 1)
+
+    def test_catalog_add_uses_first_variation_as_default(self):
+        item = product(
+            1,
+            1,
+            "40.00",
+            ["Massa"],
+            variations=[
+                {"sabor": "Chocolate", "tamanho": "1kg", "preco": "45.00"},
+                {"sabor": "Morango", "tamanho": "1kg", "preco": "46.00"},
+            ],
+        )
+        state = SimpleNamespace(produtos=[item], carrinho=[])
+
+        toast_events = list(
+            ProductState.adicionar_produto_catalogo.fn(state, "1")
+        )
+
+        self.assertEqual(len(toast_events), 1)
+        self.assertEqual(len(state.carrinho), 1)
+        self.assertEqual(state.carrinho[0]["variacao"]["sabor"], "Chocolate")
+        self.assertEqual(state.carrinho[0]["preco_unitario"], "45.00")
+        self.assertEqual(
+            state.carrinho[0]["variacoes_disponiveis"],
+            item["variacoes"],
+        )
+        self.assertEqual(state.carrinho[0]["variacao_indice"], "0")
+
+    def test_catalog_add_without_variations_uses_base_price(self):
+        item = product(1, 1, "40.00", ["Massa"], variations=[])
+        state = SimpleNamespace(produtos=[item], carrinho=[])
+
+        list(ProductState.adicionar_produto_catalogo.fn(state, "1"))
+
+        self.assertEqual(state.carrinho[0]["variacao"], {})
+        self.assertEqual(state.carrinho[0]["preco_unitario"], "40.00")
+
+    def test_add_complete_kit_uses_selected_variations_and_merges_duplicates(self):
+        recommended = [
+            product(
+                1,
+                1,
+                "40.00",
+                ["Massa"],
+                variations=[{"sabor": "Chocolate", "preco": "45.00"}],
+            ),
+            product(2, 2, "30.00", ["Massa"], variations=[]),
+        ]
+        state = SimpleNamespace(
+            produtos_recomendados=recommended,
+            variacoes_selecionadas={"1": "0"},
+            carrinho=[
+                {
+                    "id": 2,
+                    "nome": "Produto 2",
+                    "preco_unitario": "30.00",
+                    "quantidade": 1,
+                    "variacao": {},
+                    "variacao_texto": "",
+                }
+            ],
+            mensagem_carrinho="",
+            carrinho_erro=False,
+        )
+
+        toast_events = list(ProductState.adicionar_kit_ao_carrinho.fn(state))
+
+        self.assertEqual(len(toast_events), 1)
+        self.assertEqual([item["id"] for item in state.carrinho], [2, 1])
+        self.assertEqual(state.carrinho[0]["quantidade"], 2)
+        self.assertEqual(state.carrinho[1]["variacao"]["sabor"], "Chocolate")
+        self.assertFalse(state.carrinho_erro)
+
+    def test_add_complete_kit_requires_all_variations_without_partial_add(self):
+        recommended = [
+            product(
+                1,
+                1,
+                "40.00",
+                ["Massa"],
+                variations=[{"sabor": "Chocolate", "preco": "45.00"}],
+            ),
+            product(
+                2,
+                2,
+                "30.00",
+                ["Massa"],
+                variations=[{"sabor": "Morango", "preco": "35.00"}],
+            ),
+        ]
+        state = SimpleNamespace(
+            produtos_recomendados=recommended,
+            variacoes_selecionadas={"1": "0"},
+            carrinho=[],
+            mensagem_carrinho="",
+            carrinho_erro=False,
+        )
+
+        toast_events = list(ProductState.adicionar_kit_ao_carrinho.fn(state))
+
+        self.assertEqual(len(toast_events), 1)
+        self.assertEqual(state.carrinho, [])
+        self.assertTrue(state.carrinho_erro)
+        self.assertIn("cada produto do kit", state.mensagem_carrinho)
+
+    def test_quantity_cannot_fall_below_one_and_item_can_be_removed(self):
+        state = SimpleNamespace(
+            carrinho=[
+                {
+                    "id": 1,
+                    "variacao": {},
+                    "quantidade": 1,
+                },
+            ],
+            mensagem_carrinho="",
+            carrinho_erro=False,
+        )
+
+        ProductState.alterar_quantidade_carrinho.fn(state, "0", -1)
+        self.assertEqual(state.carrinho[0]["quantidade"], 1)
+        ProductState.alterar_quantidade_carrinho.fn(state, "0", 1)
+        self.assertEqual(state.carrinho[0]["quantidade"], 2)
+        ProductState.remover_item_carrinho.fn(state, "0")
+        self.assertEqual(state.carrinho, [])
+
+    def test_changing_cart_variation_updates_unit_price_and_subtotal(self):
+        item = product(
+            1,
+            1,
+            "40.00",
+            ["Massa"],
+            variations=[
+                {"sabor": "Chocolate", "tamanho": "1kg", "preco": "45.00"},
+                {"sabor": "Morango", "tamanho": "1kg", "preco": "52.50"},
+            ],
+        )
+        cart_item = _build_cart_item(item, item["variacoes"][0], "0")
+        cart_item["quantidade"] = 2
+        state = SimpleNamespace(
+            carrinho=[cart_item],
+            mensagem_carrinho="",
+            carrinho_erro=False,
+        )
+
+        ProductState.alterar_variacao_item.fn(state, "0", "1")
+
+        self.assertEqual(state.carrinho[0]["variacao_indice"], "1")
+        self.assertEqual(state.carrinho[0]["variacao_texto"], "Morango (1kg)")
+        self.assertEqual(state.carrinho[0]["preco_unitario"], "52.50")
+        self.assertEqual(
+            _cart_totals(state.carrinho, "economico")[0],
+            Decimal("105.00"),
+        )
+
+    def test_changing_cart_variation_uses_base_price_if_option_has_no_price(self):
+        item = product(
+            1,
+            1,
+            "40.00",
+            ["Massa"],
+            variations=[
+                {"sabor": "Chocolate", "preco": "45.00"},
+                {"sabor": "Morango"},
+            ],
+        )
+        state = SimpleNamespace(
+            carrinho=[_build_cart_item(item, item["variacoes"][0], "0")],
+            mensagem_carrinho="",
+            carrinho_erro=False,
+        )
+
+        ProductState.alterar_variacao_item.fn(state, "0", "1")
+
+        self.assertEqual(state.carrinho[0]["preco_unitario"], "40.00")
+
+    def test_changing_variation_merges_duplicate_cart_lines(self):
+        item = product(
+            1,
+            1,
+            "40.00",
+            ["Massa"],
+            variations=[
+                {"sabor": "Chocolate", "preco": "45.00"},
+                {"sabor": "Morango", "preco": "46.00"},
+            ],
+        )
+        first = _build_cart_item(item, item["variacoes"][0], "0")
+        second = _build_cart_item(item, item["variacoes"][1], "1")
+        state = SimpleNamespace(
+            carrinho=[first, second],
+            mensagem_carrinho="",
+            carrinho_erro=False,
+        )
+
+        ProductState.alterar_variacao_item.fn(state, "0", "1")
+
+        self.assertEqual(len(state.carrinho), 1)
+        self.assertEqual(state.carrinho[0]["quantidade"], 2)
+        self.assertEqual(state.carrinho[0]["preco_unitario"], "46.00")
+
+    def test_clear_cart_empties_cart_and_shows_confirmation_toast(self):
+        state = SimpleNamespace(
+            carrinho=[{"id": 1}],
+            variacoes_selecionadas={"1": "0"},
+            mensagem_carrinho="Erro anterior",
+            carrinho_erro=True,
+        )
+
+        toast_events = list(ProductState.limpar_carrinho.fn(state))
+
+        self.assertEqual(state.carrinho, [])
+        self.assertEqual(state.variacoes_selecionadas, {})
+        self.assertEqual(state.mensagem_carrinho, "")
+        self.assertFalse(state.carrinho_erro)
+        self.assertEqual(len(toast_events), 1)
+
+    def test_accessory_suggestions_only_include_category_eight(self):
+        accessories = [
+            product(
+                8,
+                8,
+                "40.00",
+                ["Massa"],
+                name="Coqueteleira",
+                variations=[
+                    {"nome": "600ml", "preco": "45.00"},
+                    {"nome": "800ml", "preco": "50.00"},
+                ],
+            ),
+            product(9, 1, "20.00", ["Massa"], name="Whey"),
+        ]
+        state = SimpleNamespace(produtos=accessories)
+
+        suggestions = ProductState.__dict__["sugestoes_acessorios"].fget(
+            state
+        )
+
+        self.assertEqual(
+            suggestions,
+            [
+                {
+                    "product_key": "8",
+                    "nome": "Coqueteleira",
+                    "imagem": "https://example.com/8.png",
+                    "preco_formatado": "R$ 45,00",
+                }
+            ],
+        )
+
+    def test_economic_shipping_is_charged_below_three_hundred(self):
+        subtotal, shipping, total = _cart_totals(
+            [{"preco_unitario": "299.99", "quantidade": 1, "nome": "Whey"}],
+            "economico",
+        )
+
+        self.assertEqual(subtotal, Decimal("299.99"))
+        self.assertEqual(shipping, Decimal("18.00"))
+        self.assertEqual(total, Decimal("317.99"))
+
+    def test_economic_shipping_is_free_at_and_above_three_hundred(self):
+        for amount in ("300.00", "350.00"):
+            with self.subTest(amount=amount):
+                subtotal, shipping, total = _cart_totals(
+                    [
+                        {
+                            "preco_unitario": amount,
+                            "quantidade": 1,
+                            "nome": "Whey",
+                        }
+                    ],
+                    "economico",
+                )
+
+                self.assertEqual(subtotal, Decimal(amount))
+                self.assertEqual(shipping, Decimal("0.00"))
+                self.assertEqual(total, Decimal(amount))
+
+    def test_express_shipping_is_fixed_regardless_of_subtotal(self):
+        for amount in ("10.00", "350.00"):
+            with self.subTest(amount=amount):
+                _, shipping, total = _cart_totals(
+                    [
+                        {
+                            "preco_unitario": amount,
+                            "quantidade": 1,
+                            "nome": "Whey",
+                        }
+                    ],
+                    "expresso",
+                )
+
+                self.assertEqual(shipping, Decimal("30.00"))
+                self.assertEqual(total, Decimal(amount) + Decimal("30.00"))
+
+    def test_checkout_clears_cart_and_returns_success_redirect(self):
+        state = SimpleNamespace(
+            carrinho=[{"id": 1, "quantidade": 2, "variacao": {}}],
+            variacoes_selecionadas={"1": "0"},
+            mensagem_carrinho="",
+            carrinho_erro=False,
+            checkout_mensagem="",
+        )
+
+        result = ProductState.finalizar_compra.fn(state)
+
+        self.assertEqual(state.carrinho, [])
+        self.assertEqual(state.variacoes_selecionadas, {})
+        self.assertEqual(state.checkout_mensagem, "Pedido finalizado com sucesso!")
+        self.assertFalse(state.carrinho_erro)
+        self.assertIsNotNone(result)
+
+    def test_checkout_does_not_confirm_an_empty_cart(self):
+        state = SimpleNamespace(
+            carrinho=[],
+            variacoes_selecionadas={},
+            mensagem_carrinho="",
+            carrinho_erro=False,
+            checkout_mensagem="",
+        )
+
+        result = ProductState.finalizar_compra.fn(state)
+
+        self.assertIsNone(result)
+        self.assertEqual(state.carrinho, [])
+        self.assertEqual(state.checkout_mensagem, "")
+        self.assertTrue(state.carrinho_erro)
+        self.assertIn("pelo menos um item", state.mensagem_carrinho)
+
+    def test_cart_totals_use_unit_price_times_quantity_and_count_units(self):
+        state = SimpleNamespace(
+            carrinho=[
+                {
+                    "preco_unitario": "25.50",
+                    "quantidade": 3,
+                    "nome": "Creatina",
+                },
+                {
+                    "preco_unitario": "10.00",
+                    "quantidade": 1,
+                    "nome": "Shaker",
+                },
+            ],
+            frete_modalidade="economico",
+        )
+
+        self.assertEqual(
+            ProductState.__dict__["quantidade_carrinho"].fget(state),
+            4,
+        )
+        self.assertEqual(
+            ProductState.__dict__["resumo_carrinho"].fget(state),
+            {
+                "subtotal": "R$ 86,50",
+                "frete": "R$ 18,00",
+                "total": "R$ 104,50",
+            },
         )
 
     def test_normalizes_current_xano_aliases_without_dropping_original_fields(self):

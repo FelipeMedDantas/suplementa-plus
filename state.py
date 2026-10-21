@@ -1,6 +1,6 @@
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from itertools import combinations
-from typing import Any
+from typing import Any, TypedDict
 
 import reflex as rx
 import requests
@@ -65,6 +65,56 @@ CATEGORY_NAME_ALIASES = (
     (7, ("saúde geral", "saude geral", "bem-estar", "bem estar")),
     (8, ("acessório", "acessorio", "utilidade")),
 )
+
+
+class VariationOptionView(TypedDict):
+    valor: str
+    rotulo: str
+
+
+class RecommendationCardView(TypedDict, total=False):
+    product_key: str
+    nome: str
+    Nome: str
+    imagem: str
+    marca: str
+    descricao: str
+    preco_base: str
+    justificativa: str
+    variacoes_texto: str
+    is_primary: bool
+    is_alternative: bool
+    opcoes_variacao: list[VariationOptionView]
+    variacao_selecionada: str
+
+
+class CartItemView(TypedDict):
+    cart_index: str
+    nome: str
+    imagem: str
+    variacao_texto: str
+    variacao_indice: str
+    tem_variacoes: bool
+    opcoes_variacao: list[VariationOptionView]
+    preco_unitario_formatado: str
+    subtotal_formatado: str
+    quantidade: int
+
+
+class CatalogProductView(TypedDict):
+    product_key: str
+    nome: str
+    marca: str
+    descricao: str
+    imagem: str
+    preco_base: str
+
+
+class AccessorySuggestionView(TypedDict):
+    product_key: str
+    nome: str
+    imagem: str
+    preco_formatado: str
 
 
 def product_name(product: dict[str, Any]) -> str:
@@ -258,25 +308,168 @@ def _category_id(product: dict[str, Any]) -> str | None:
 
 
 def _format_variations(variations: Any) -> str:
-    if not isinstance(variations, list):
-        return "Opções: não informadas"
-
     options: list[str] = []
-    for variation in variations:
-        if not isinstance(variation, dict):
-            continue
-        flavor = variation.get("sabor") or variation.get("nome")
-        size = variation.get("tamanho")
-        if flavor and size:
-            label = f"{flavor} ({size})"
-        elif flavor or size:
-            label = str(flavor or size)
-        else:
+    for variation in _variation_options(variations):
+        label = _variation_label(variation)
+        if not label:
             continue
         if label not in options:
             options.append(label)
 
     return f"Opções: {', '.join(options)}" if options else "Opções: não informadas"
+
+
+def _variation_options(variations: Any) -> list[dict[str, Any]]:
+    if isinstance(variations, list):
+        return [item for item in variations if isinstance(item, dict)]
+    if isinstance(variations, dict):
+        return [
+            item
+            for value in variations.values()
+            if isinstance(value, list)
+            for item in value
+            if isinstance(item, dict)
+        ]
+    return []
+
+
+def _variation_label(variation: dict[str, Any]) -> str:
+    flavor = variation.get("sabor") or variation.get("nome")
+    size = variation.get("tamanho")
+    if flavor and size:
+        return f"{flavor} ({size})"
+    if flavor or size:
+        return str(flavor or size)
+    return ""
+
+
+def _variation_choice_label(variation: dict[str, Any]) -> str:
+    label = _variation_label(variation) or "Variação"
+    if "preco" in variation:
+        return f"{label} — R$ {variation['preco']}"
+    return label
+
+
+def _parse_cart_price(value: Any, product: dict[str, Any], field: str) -> Decimal:
+    try:
+        price = Decimal(str(value).strip())
+    except (InvalidOperation, ValueError, AttributeError):
+        raise ValueError(
+            f"O produto '{product_name(product)}' possui {field} inválido."
+        )
+    if not price.is_finite() or price < 0:
+        raise ValueError(
+            f"O produto '{product_name(product)}' possui {field} inválido."
+        )
+    return price
+
+
+def _build_cart_item(
+    product: dict[str, Any],
+    variation: dict[str, Any] | None = None,
+    variation_index: str = "",
+) -> dict[str, Any]:
+    product_id = product.get("id")
+    if product_id is None or str(product_id).strip() == "":
+        raise ValueError("Não é possível adicionar um produto sem ID.")
+
+    price_value = product.get("preco_base")
+    price_field = "preço base"
+    if variation is not None and "preco" in variation:
+        price_value = variation["preco"]
+        price_field = "preço da variação"
+    unit_price = _parse_cart_price(price_value, product, price_field)
+
+    variations = _variation_options(product.get("variacoes"))
+    if variation is not None and not variation_index:
+        variation_index = str(
+            next(
+                (
+                    index
+                    for index, option in enumerate(variations)
+                    if option == variation
+                ),
+                "",
+            )
+        )
+
+    variation_label = _variation_label(variation) if variation else ""
+    return {
+        "id": product_id,
+        "nome": product_name(product),
+        "imagem": product.get("imagem") or product.get("imagem_url") or "",
+        "preco_base": str(product.get("preco_base", "")),
+        "preco_unitario": str(unit_price.quantize(Decimal("0.01"))),
+        "quantidade": 1,
+        "variacao": variation or {},
+        "variacao_texto": variation_label,
+        "variacao_indice": variation_index,
+        "variacoes_disponiveis": variations,
+    }
+
+
+def _merge_cart_item(
+    cart: list[dict[str, Any]],
+    new_item: dict[str, Any],
+) -> list[dict[str, Any]]:
+    merged_cart = [dict(item) for item in cart]
+    existing_index = next(
+        (
+            index
+            for index, item in enumerate(merged_cart)
+            if str(item.get("id")) == str(new_item["id"])
+            and item.get("variacao", {}) == new_item["variacao"]
+        ),
+        None,
+    )
+    if existing_index is None:
+        merged_cart.append(new_item)
+    else:
+        merged_cart[existing_index]["quantidade"] += 1
+    return merged_cart
+
+
+def _cart_price(item: dict[str, Any]) -> Decimal:
+    return _parse_cart_price(
+        item.get("preco_unitario", ""),
+        {"nome": item.get("nome", "Produto sem nome")},
+        "preço do carrinho",
+    )
+
+
+def _cart_quantity(item: dict[str, Any]) -> int:
+    try:
+        quantity = int(item.get("quantidade", 0))
+    except (TypeError, ValueError):
+        raise ValueError("A quantidade do item do carrinho é inválida.")
+    if quantity < 1:
+        raise ValueError("A quantidade do item do carrinho é inválida.")
+    return quantity
+
+
+def _cart_totals(
+    cart: list[dict[str, Any]],
+    shipping_method: str,
+) -> tuple[Decimal, Decimal, Decimal]:
+    if shipping_method not in ("economico", "expresso"):
+        raise ValueError("Modalidade de frete inválida.")
+    if not cart:
+        return Decimal("0.00"), Decimal("0.00"), Decimal("0.00")
+
+    subtotal = sum(
+        (_cart_price(item) * _cart_quantity(item) for item in cart),
+        Decimal("0.00"),
+    ).quantize(Decimal("0.01"))
+    if shipping_method == "economico":
+        shipping = (
+            Decimal("0.00")
+            if subtotal >= Decimal("300.00")
+            else Decimal("18.00")
+        )
+    elif shipping_method == "expresso":
+        shipping = Decimal("30.00")
+    total = (subtotal + shipping).quantize(Decimal("0.01"))
+    return subtotal, shipping, total
 
 
 def available_objectives(products: list[dict[str, Any]]) -> list[str]:
@@ -431,10 +624,129 @@ class ProductState(rx.State):
     recomendacao_processada: bool = False
     mensagem_assistente: str = ""
     assistente_erro: bool = False
+    carrinho: list[dict[str, Any]] = []
+    variacoes_selecionadas: dict[str, str] = {}
+    frete_modalidade: str = "economico"
+    mensagem_carrinho: str = ""
+    carrinho_erro: bool = False
+    checkout_mensagem: str = ""
 
     @rx.var
     def objetivos_disponiveis(self) -> list[str]:
         return available_objectives(self.produtos)
+
+    @rx.var
+    def produtos_catalogo_visualizacao(self) -> list[CatalogProductView]:
+        return [
+            {
+                "product_key": str(product.get("id", "")),
+                "nome": product_name(product),
+                "marca": str(product.get("marca") or ""),
+                "descricao": str(product.get("descricao") or ""),
+                "imagem": str(
+                    product.get("imagem")
+                    or product.get("imagem_url")
+                    or ""
+                ),
+                "preco_base": str(product.get("preco_base", "")),
+            }
+            for product in self.produtos
+        ]
+
+    @rx.var
+    def quantidade_carrinho(self) -> int:
+        return sum(_cart_quantity(item) for item in self.carrinho)
+
+    @rx.var
+    def carrinho_visualizacao(self) -> list[CartItemView]:
+        displayed_items = []
+        for index, item in enumerate(self.carrinho):
+            unit_price = _cart_price(item)
+            quantity = _cart_quantity(item)
+            line_subtotal = unit_price * quantity
+            variations = _variation_options(
+                item.get("variacoes_disponiveis")
+            )
+            displayed_items.append(
+                {
+                    **item,
+                    "cart_index": str(index),
+                    "tem_variacoes": bool(variations),
+                    "opcoes_variacao": [
+                        {
+                            "valor": str(variation_index),
+                            "rotulo": _variation_choice_label(variation),
+                        }
+                        for variation_index, variation in enumerate(variations)
+                    ],
+                    "preco_unitario_formatado": _format_brl(unit_price),
+                    "subtotal_formatado": _format_brl(line_subtotal),
+                }
+            )
+        return displayed_items
+
+    @rx.var
+    def sugestoes_acessorios(self) -> list[AccessorySuggestionView]:
+        suggestions = []
+        for product in self.produtos:
+            if _category_id(product) != "8":
+                continue
+            variations = _variation_options(product.get("variacoes"))
+            default_variation = variations[0] if variations else None
+            cart_item = _build_cart_item(product, default_variation)
+            suggestions.append(
+                {
+                    "product_key": str(product.get("id", "")),
+                    "nome": product_name(product),
+                    "imagem": str(
+                        product.get("imagem")
+                        or product.get("imagem_url")
+                        or ""
+                    ),
+                    "preco_formatado": _format_brl(
+                        _cart_price(cart_item)
+                    ),
+                }
+            )
+        return suggestions
+
+    @rx.var
+    def resumo_carrinho(self) -> dict[str, str]:
+        subtotal, shipping, total = _cart_totals(
+            self.carrinho,
+            self.frete_modalidade,
+        )
+        return {
+            "subtotal": _format_brl(subtotal),
+            "frete": _format_brl(shipping),
+            "total": _format_brl(total),
+        }
+
+    @rx.var
+    def produtos_recomendados_com_variacoes(
+        self,
+    ) -> list[RecommendationCardView]:
+        products: list[RecommendationCardView] = []
+        for product in self.produtos_recomendados_visualizacao:
+            options = _variation_options(product.get("variacoes"))
+            product_id = str(product.get("id", ""))
+            products.append(
+                {
+                    **product,
+                    "product_key": product_id,
+                    "opcoes_variacao": [
+                        {
+                            "valor": str(index),
+                            "rotulo": _variation_choice_label(option),
+                        }
+                        for index, option in enumerate(options)
+                    ],
+                    "variacao_selecionada": (
+                        self.variacoes_selecionadas.get(product_id, "")
+                    ),
+                }
+            )
+        return products
 
     @rx.var
     def resumo_financeiro(self) -> dict[str, str]:
@@ -472,6 +784,254 @@ class ProductState(rx.State):
     @rx.event
     def alternar_assistente(self):
         self.assistente_aberto = not self.assistente_aberto
+
+    @rx.event
+    def selecionar_variacao(self, product_id: str, variation_index: str):
+        product = next(
+            (
+                item
+                for item in self.produtos_recomendados
+                if str(item.get("id", "")) == product_id
+            ),
+            None,
+        )
+        if product is None:
+            raise ValueError("Produto recomendado não encontrado.")
+        options = _variation_options(product.get("variacoes"))
+        if not variation_index.isdigit() or int(variation_index) >= len(options):
+            raise ValueError("Variação de produto inválida.")
+
+        self.variacoes_selecionadas = {
+            **self.variacoes_selecionadas,
+            product_id: variation_index,
+        }
+        self.mensagem_carrinho = ""
+        self.carrinho_erro = False
+
+    @rx.event
+    def adicionar_ao_carrinho(self, product_id: str):
+        product = next(
+            (
+                item
+                for item in self.produtos_recomendados
+                if str(item.get("id", "")) == product_id
+            ),
+            None,
+        )
+        if product is None:
+            raise ValueError("Produto recomendado não encontrado.")
+
+        options = _variation_options(product.get("variacoes"))
+        selected_variation: dict[str, Any] | None = None
+        if options:
+            selected_index = self.variacoes_selecionadas.get(product_id, "")
+            if not selected_index:
+                self.mensagem_carrinho = (
+                    "Selecione uma variação antes de adicionar o produto."
+                )
+                self.carrinho_erro = True
+                return
+            if not selected_index.isdigit() or int(selected_index) >= len(options):
+                raise ValueError("Variação de produto inválida.")
+            selected_variation = options[int(selected_index)]
+
+        new_item = _build_cart_item(
+            product,
+            selected_variation,
+            selected_index if options else "",
+        )
+        self.carrinho = _merge_cart_item(self.carrinho, new_item)
+        self.mensagem_carrinho = (
+            f"{new_item['nome']} adicionado ao carrinho."
+        )
+        self.carrinho_erro = False
+
+    @rx.event
+    def adicionar_produto_catalogo(self, product_id: str):
+        product = next(
+            (
+                item
+                for item in self.produtos
+                if str(item.get("id", "")) == product_id
+            ),
+            None,
+        )
+        if product is None:
+            raise ValueError("Produto do catálogo não encontrado.")
+
+        options = _variation_options(product.get("variacoes"))
+        default_variation = options[0] if options else None
+        new_item = _build_cart_item(
+            product,
+            default_variation,
+            "0" if options else "",
+        )
+        self.carrinho = _merge_cart_item(self.carrinho, new_item)
+        yield rx.toast.success(f"{new_item['nome']} adicionado ao carrinho.")
+
+    @rx.event
+    def adicionar_kit_ao_carrinho(self):
+        if not self.produtos_recomendados:
+            yield rx.toast.error("Não há recomendações para adicionar.")
+            return
+
+        items_to_add: list[dict[str, Any]] = []
+        for product in self.produtos_recomendados:
+            product_id = str(product.get("id", ""))
+            options = _variation_options(product.get("variacoes"))
+            selected_variation = None
+            if options:
+                selected_index = self.variacoes_selecionadas.get(
+                    product_id,
+                    "",
+                )
+                if not selected_index:
+                    self.mensagem_carrinho = (
+                        "Selecione uma variação para cada produto do kit."
+                    )
+                    self.carrinho_erro = True
+                    yield rx.toast.error(self.mensagem_carrinho)
+                    return
+                if (
+                    not selected_index.isdigit()
+                    or int(selected_index) >= len(options)
+                ):
+                    raise ValueError("Variação de produto inválida.")
+                selected_variation = options[int(selected_index)]
+            items_to_add.append(
+                _build_cart_item(
+                    product,
+                    selected_variation,
+                    selected_index if options else "",
+                )
+            )
+
+        cart = [dict(item) for item in self.carrinho]
+        for item in items_to_add:
+            cart = _merge_cart_item(cart, item)
+        self.carrinho = cart
+        self.mensagem_carrinho = ""
+        self.carrinho_erro = False
+        yield rx.toast.success("Kit completo adicionado ao carrinho.")
+
+    @rx.event
+    def remover_item_carrinho(self, item_index: str):
+        if not item_index.isdigit():
+            raise ValueError("Item do carrinho não encontrado.")
+        parsed_index = int(item_index)
+        if parsed_index < 0 or parsed_index >= len(self.carrinho):
+            raise ValueError("Item do carrinho não encontrado.")
+        self.carrinho = [
+            dict(item)
+            for index, item in enumerate(self.carrinho)
+            if index != parsed_index
+        ]
+        self.mensagem_carrinho = "Item removido do carrinho."
+        self.carrinho_erro = False
+
+    @rx.event
+    def alterar_variacao_item(
+        self,
+        item_index: str,
+        variation_index: str,
+    ):
+        if not item_index.isdigit():
+            raise ValueError("Item do carrinho não encontrado.")
+        parsed_index = int(item_index)
+        if parsed_index < 0 or parsed_index >= len(self.carrinho):
+            raise ValueError("Item do carrinho não encontrado.")
+
+        cart = [dict(item) for item in self.carrinho]
+        item = cart[parsed_index]
+        variations = _variation_options(
+            item.get("variacoes_disponiveis")
+        )
+        if (
+            not variation_index.isdigit()
+            or int(variation_index) >= len(variations)
+        ):
+            raise ValueError("Variação de produto inválida.")
+
+        variation = variations[int(variation_index)]
+        product = {
+            "nome": item.get("nome", "Produto sem nome"),
+            "preco_base": item.get("preco_base", ""),
+        }
+        price_value = variation.get("preco", item.get("preco_base", ""))
+        price_field = (
+            "preço da variação" if "preco" in variation else "preço base"
+        )
+        unit_price = _parse_cart_price(price_value, product, price_field)
+        item["variacao"] = variation
+        item["variacao_texto"] = _variation_label(variation)
+        item["variacao_indice"] = variation_index
+        item["preco_unitario"] = str(unit_price.quantize(Decimal("0.01")))
+
+        duplicate_index = next(
+            (
+                index
+                for index, existing in enumerate(cart)
+                if index != parsed_index
+                and str(existing.get("id")) == str(item.get("id"))
+                and existing.get("variacao", {}) == variation
+            ),
+            None,
+        )
+        if duplicate_index is not None:
+            cart[duplicate_index]["quantidade"] += item["quantidade"]
+            cart.pop(parsed_index)
+
+        self.carrinho = cart
+        self.mensagem_carrinho = ""
+        self.carrinho_erro = False
+
+    @rx.event
+    def limpar_carrinho(self):
+        self.carrinho = []
+        self.variacoes_selecionadas = {}
+        self.mensagem_carrinho = ""
+        self.carrinho_erro = False
+        yield rx.toast.success("Carrinho limpo.")
+
+    @rx.event
+    def alterar_quantidade_carrinho(self, item_index: str, delta: int):
+        if not item_index.isdigit():
+            raise ValueError("Item do carrinho não encontrado.")
+        parsed_index = int(item_index)
+        if parsed_index < 0 or parsed_index >= len(self.carrinho):
+            raise ValueError("Item do carrinho não encontrado.")
+        if delta not in (-1, 1):
+            raise ValueError("A quantidade só pode ser alterada em uma unidade.")
+
+        cart = [dict(item) for item in self.carrinho]
+        cart[parsed_index]["quantidade"] = max(
+            1,
+            int(cart[parsed_index]["quantidade"]) + delta,
+        )
+        self.carrinho = cart
+        self.mensagem_carrinho = ""
+        self.carrinho_erro = False
+
+    @rx.event
+    def selecionar_frete(self, shipping_method: str):
+        if shipping_method not in ("economico", "expresso"):
+            raise ValueError("Modalidade de frete inválida.")
+        self.frete_modalidade = shipping_method
+
+    @rx.event
+    def finalizar_compra(self):
+        if not self.carrinho:
+            self.checkout_mensagem = ""
+            self.mensagem_carrinho = "Adicione pelo menos um item antes de finalizar."
+            self.carrinho_erro = True
+            return
+
+        self.carrinho = []
+        self.variacoes_selecionadas = {}
+        self.mensagem_carrinho = ""
+        self.carrinho_erro = False
+        self.checkout_mensagem = "Pedido finalizado com sucesso!"
+        return rx.redirect("/")
 
     def carregar_dados(self):
         url_produtos = "https://x8ki-letl-twmt.n7.xano.io/api:vForgZRM/produto"

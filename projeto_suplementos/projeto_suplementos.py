@@ -6,7 +6,7 @@ def nome_produto(produto: dict) -> rx.Var:
     return rx.cond(
         produto["nome"],
         produto["nome"],
-        rx.cond(produto["Nome"], produto["Nome"], "Produto sem nome"),
+        "Produto sem nome",
     )
 
 
@@ -14,7 +14,7 @@ def card_produto(produto: dict) -> rx.Component:
     return rx.card(
         rx.vstack(
             rx.image(
-                src=produto["imagem_url"],
+                src=produto["imagem"],
                 alt=nome_produto(produto),
                 height="180px",
                 width="100%",
@@ -25,8 +25,21 @@ def card_produto(produto: dict) -> rx.Component:
             rx.heading(nome_produto(produto), size="4", weight="bold"),
             rx.text(produto["descricao"], size="2", color="gray"),
             rx.hstack(
-                rx.text(f"R$ {produto['preco_base']:.2f}", size="5", weight="bold", color="green"),
-                rx.button("Adicionar", color_scheme="green", variant="soft"),
+                rx.text(
+                    "R$ ",
+                    produto["preco_base"],
+                    size="5",
+                    weight="bold",
+                    color="green",
+                ),
+                rx.button(
+                    "Adicionar",
+                    on_click=ProductState.adicionar_produto_catalogo(
+                        produto["product_key"]
+                    ),
+                    color_scheme="green",
+                    variant="soft",
+                ),
                 justify="between",
                 align="center",
                 width="100%",
@@ -36,6 +49,196 @@ def card_produto(produto: dict) -> rx.Component:
         ),
         width="100%",
         max_width="300px",
+    )
+
+
+def item_carrinho(produto: dict) -> rx.Component:
+    return rx.card(
+        rx.hstack(
+            rx.image(
+                src=produto["imagem"],
+                alt=produto["nome"],
+                height="100px",
+                width="100px",
+                object_fit="contain",
+                border_radius="md",
+            ),
+            rx.vstack(
+                rx.heading(produto["nome"], size="4"),
+                rx.cond(
+                    produto["tem_variacoes"],
+                    rx.select.root(
+                        rx.select.trigger(),
+                        rx.select.content(
+                            rx.select.group(
+                                rx.foreach(
+                                    produto["opcoes_variacao"],
+                                    lambda opcao: rx.select.item(
+                                        opcao["rotulo"],
+                                        value=opcao["valor"],
+                                    ),
+                                )
+                            )
+                        ),
+                        value=produto["variacao_indice"],
+                        on_change=ProductState.alterar_variacao_item(
+                            produto["cart_index"]
+                        ),
+                        width="100%",
+                    ),
+                    rx.text(
+                        produto["variacao_texto"],
+                        size="2",
+                        color="gray",
+                    ),
+                ),
+                rx.text(
+                    "Preço unitário: ",
+                    produto["preco_unitario_formatado"],
+                    size="2",
+                ),
+                rx.hstack(
+                    rx.button(
+                        "−",
+                        on_click=ProductState.alterar_quantidade_carrinho(
+                            produto["cart_index"],
+                            -1,
+                        ),
+                        variant="soft",
+                        aria_label="Diminuir quantidade",
+                    ),
+                    rx.text(produto["quantidade"], weight="bold"),
+                    rx.button(
+                        "+",
+                        on_click=ProductState.alterar_quantidade_carrinho(
+                            produto["cart_index"],
+                            1,
+                        ),
+                        variant="soft",
+                        aria_label="Aumentar quantidade",
+                    ),
+                    rx.button(
+                        "Remover",
+                        on_click=ProductState.remover_item_carrinho(
+                            produto["cart_index"]
+                        ),
+                        color_scheme="red",
+                        variant="ghost",
+                    ),
+                    align="center",
+                    spacing="2",
+                ),
+                align="start",
+                spacing="2",
+                width="100%",
+            ),
+            rx.vstack(
+                rx.text("Subtotal", size="2", color="gray"),
+                rx.text(produto["subtotal_formatado"], weight="bold"),
+                align="end",
+            ),
+            align="center",
+            justify="between",
+            width="100%",
+        ),
+        width="100%",
+        padding="4",
+    )
+
+
+def sugestao_acessorio(produto: dict) -> rx.Component:
+    return rx.card(
+        rx.hstack(
+            rx.image(
+                src=produto["imagem"],
+                alt=produto["nome"],
+                height="56px",
+                width="56px",
+                object_fit="contain",
+                border_radius="md",
+            ),
+            rx.vstack(
+                rx.text(produto["nome"], weight="bold", size="2"),
+                rx.text(produto["preco_formatado"], color="green", size="2"),
+                align="start",
+                spacing="1",
+                flex="1",
+            ),
+            rx.button(
+                "Adicionar",
+                on_click=ProductState.adicionar_produto_catalogo(
+                    produto["product_key"]
+                ),
+                color_scheme="green",
+                variant="soft",
+                size="2",
+            ),
+            align="center",
+            spacing="3",
+            width="100%",
+        ),
+        width="100%",
+    )
+
+
+def resumo_carrinho() -> rx.Component:
+    return rx.card(
+        rx.vstack(
+            rx.heading("Resumo do Pedido", size="4"),
+            rx.hstack(
+                rx.text("Subtotal"),
+                rx.text(ProductState.resumo_carrinho["subtotal"], weight="bold"),
+                justify="between",
+                width="100%",
+            ),
+            rx.text("Modalidade de frete", weight="bold", size="2"),
+            rx.select.root(
+                rx.select.trigger(),
+                rx.select.content(
+                    rx.select.group(
+                        rx.select.item(
+                            "Econômico — R$ 18, grátis a partir de R$ 300",
+                            value="economico",
+                        ),
+                        rx.select.item(
+                            "Expresso — R$ 30",
+                            value="expresso",
+                        ),
+                    )
+                ),
+                value=ProductState.frete_modalidade,
+                on_change=ProductState.selecionar_frete,
+                width="100%",
+            ),
+            rx.hstack(
+                rx.text("Frete"),
+                rx.text(ProductState.resumo_carrinho["frete"], weight="bold"),
+                justify="between",
+                width="100%",
+            ),
+            rx.divider(),
+            rx.hstack(
+                rx.text("Total", size="4", weight="bold"),
+                rx.text(
+                    ProductState.resumo_carrinho["total"],
+                    size="4",
+                    weight="bold",
+                ),
+                justify="between",
+                width="100%",
+            ),
+            rx.button(
+                "Finalizar Compra",
+                on_click=ProductState.finalizar_compra,
+                color_scheme="orange",
+                width="100%",
+            ),
+            align="start",
+            spacing="3",
+            width="100%",
+        ),
+        width="100%",
+        padding="4",
     )
 
 
@@ -166,7 +369,7 @@ def painel_assistente() -> rx.Component:
                     rx.divider(),
                     rx.grid(
                         rx.foreach(
-                            ProductState.produtos_recomendados_visualizacao,
+                            ProductState.produtos_recomendados_com_variacoes,
                             lambda produto: rx.card(
                                 rx.vstack(
                                     rx.image(
@@ -251,6 +454,44 @@ def painel_assistente() -> rx.Component:
                                         size="2",
                                         color="gray",
                                     ),
+                                    rx.cond(
+                                        produto["opcoes_variacao"].length() > 0,
+                                        rx.select.root(
+                                            rx.select.trigger(
+                                                placeholder="Selecione uma variação"
+                                            ),
+                                            rx.select.content(
+                                                rx.select.group(
+                                                    rx.foreach(
+                                                        produto[
+                                                            "opcoes_variacao"
+                                                        ],
+                                                        lambda opcao: rx.select.item(
+                                                            opcao["rotulo"],
+                                                            value=opcao["valor"],
+                                                        ),
+                                                    )
+                                                )
+                                            ),
+                                            value=produto[
+                                                "variacao_selecionada"
+                                            ],
+                                            on_change=lambda variation_index: ProductState.selecionar_variacao(
+                                                produto["product_key"],
+                                                variation_index,
+                                            ),
+                                            width="100%",
+                                        ),
+                                        rx.fragment(),
+                                    ),
+                                    rx.button(
+                                        "Adicionar ao Carrinho",
+                                        on_click=ProductState.adicionar_ao_carrinho(
+                                            produto["product_key"]
+                                        ),
+                                        color_scheme="green",
+                                        width="100%",
+                                    ),
                                     align="start",
                                     spacing="3",
                                     width="100%",
@@ -271,8 +512,24 @@ def painel_assistente() -> rx.Component:
                         spacing="4",
                         width="100%",
                     ),
+                    rx.button(
+                        "Adicionar Kit Completo ao Carrinho",
+                        on_click=ProductState.adicionar_kit_ao_carrinho,
+                        color_scheme="orange",
+                        size="3",
+                        width="100%",
+                    ),
                     width="100%",
                     spacing="4",
+                ),
+                rx.fragment(),
+            ),
+            rx.cond(
+                ProductState.mensagem_carrinho != "",
+                rx.text(
+                    ProductState.mensagem_carrinho,
+                    color=rx.cond(ProductState.carrinho_erro, "red", "green"),
+                    role="status",
                 ),
                 rx.fragment(),
             ),
@@ -332,6 +589,16 @@ def index() -> rx.Component:
             # Cabeçalho da Loja
             rx.hstack(
                 rx.heading("Suplementa+", size="8", weight="bold", color_scheme="orange"),
+                rx.link(
+                    rx.button(
+                        "Carrinho (",
+                        ProductState.quantidade_carrinho,
+                        ")",
+                        color_scheme="green",
+                        variant="soft",
+                    ),
+                    href="/carrinho",
+                ),
                 rx.button(
                     rx.cond(
                         ProductState.assistente_aberto,
@@ -349,6 +616,17 @@ def index() -> rx.Component:
             ),
 
             rx.divider(),
+
+            rx.cond(
+                ProductState.checkout_mensagem != "",
+                rx.callout(
+                    ProductState.checkout_mensagem,
+                    color_scheme="green",
+                    role="status",
+                    width="100%",
+                ),
+                rx.fragment(),
+            ),
 
             rx.cond(
                 ProductState.assistente_aberto,
@@ -370,7 +648,10 @@ def index() -> rx.Component:
             rx.cond(
                 ProductState.produtos.length() > 0,
                 rx.grid(
-                    rx.foreach(ProductState.produtos, card_produto),
+                    rx.foreach(
+                        ProductState.produtos_catalogo_visualizacao,
+                        card_produto,
+                    ),
                     columns=rx.breakpoints(initial="1", sm="2", md="3"),
                     spacing="4",
                     width="100%",
@@ -393,5 +674,96 @@ def index() -> rx.Component:
         padding="4",
     )
 
+
+def pagina_carrinho() -> rx.Component:
+    return rx.container(
+        rx.vstack(
+            rx.hstack(
+                rx.heading("Seu carrinho", size="7", weight="bold"),
+                rx.cond(
+                    ProductState.quantidade_carrinho > 0,
+                    rx.button(
+                        "Limpar Carrinho",
+                        on_click=ProductState.limpar_carrinho,
+                        color_scheme="red",
+                        variant="ghost",
+                    ),
+                    rx.fragment(),
+                ),
+                rx.link(
+                    rx.button("Voltar ao catálogo", variant="outline"),
+                    href="/",
+                ),
+                justify="between",
+                align="center",
+                width="100%",
+                padding_y="4",
+            ),
+            rx.divider(),
+            rx.cond(
+                ProductState.quantidade_carrinho > 0,
+                rx.grid(
+                    rx.vstack(
+                        rx.foreach(
+                            ProductState.carrinho_visualizacao,
+                            item_carrinho,
+                        ),
+                        align="start",
+                        spacing="3",
+                        width="100%",
+                    ),
+                    resumo_carrinho(),
+                    columns=rx.breakpoints(initial="1", lg="2"),
+                    spacing="4",
+                    width="100%",
+                    align="start",
+                ),
+                rx.vstack(
+                    rx.heading("O carrinho está vazio", size="4"),
+                    rx.text("Adicione produtos recomendados pelo assistente."),
+                    rx.link(
+                        rx.button("Voltar ao catálogo", color_scheme="orange"),
+                        href="/",
+                    ),
+                    align="center",
+                    spacing="3",
+                    width="100%",
+                    padding="8",
+                ),
+            ),
+            rx.cond(
+                ProductState.sugestoes_acessorios,
+                rx.vstack(
+                    rx.heading("Aproveite e leve também:", size="5"),
+                    rx.grid(
+                        rx.foreach(
+                            ProductState.sugestoes_acessorios,
+                            sugestao_acessorio,
+                        ),
+                        columns=rx.breakpoints(
+                            initial="1",
+                            sm="2",
+                            lg="3",
+                        ),
+                        spacing="3",
+                        width="100%",
+                    ),
+                    spacing="3",
+                    width="100%",
+                ),
+                rx.fragment(),
+            ),
+            width="100%",
+            spacing="4",
+        ),
+        max_width="1100px",
+        padding="4",
+    )
+
 app = rx.App()
 app.add_page(index, title="Suplementa+ | E-commerce")
+app.add_page(
+    pagina_carrinho,
+    route="/carrinho",
+    title="Suplementa+ | Carrinho",
+)
