@@ -12,43 +12,75 @@ def nome_produto(produto: dict) -> rx.Var:
 
 def card_produto(produto: dict) -> rx.Component:
     return rx.card(
-        rx.vstack(
+        rx.hstack(
             rx.image(
                 src=produto["imagem"],
                 alt=nome_produto(produto),
-                height="180px",
-                width="100%",
-                object_fit="cover",
+                height="100px",
+                width="68px",
+                object_fit="contain",
                 border_radius="md",
+                flex_shrink="0",
             ),
-            rx.badge(produto["marca"], color_scheme="blue", variant="solid"),
-            rx.heading(nome_produto(produto), size="4", weight="bold"),
-            rx.text(produto["descricao"], size="2", color="gray"),
-            rx.hstack(
+            rx.vstack(
+                rx.hstack(
+                    rx.badge(
+                        "DESTAQUE",
+                        background_color="#F2A900",
+                        color="#101010",
+                        size="1",
+                    ),
+                    justify="between",
+                    align="center",
+                    width="100%",
+                ),
+                rx.text(
+                    produto["marca"],
+                    color="#A6A6A6",
+                    size="1",
+                    weight="medium",
+                ),
+                rx.heading(
+                    nome_produto(produto),
+                    size="3",
+                    weight="bold",
+                    color="#F4F4F4",
+                    line_height="1.2",
+                ),
                 rx.text(
                     "R$ ",
                     produto["preco_base"],
-                    size="5",
+                    size="4",
                     weight="bold",
-                    color="green",
+                    color="#F2A900",
                 ),
                 rx.button(
-                    "Adicionar",
+                    "COMPRAR",
                     on_click=ProductState.adicionar_produto_catalogo(
                         produto["product_key"]
                     ),
-                    color_scheme="green",
-                    variant="soft",
+                    background_color="#F2A900",
+                    color="#101010",
+                    _hover={"background_color": "#FFC23D"},
+                    size="2",
+                    width="100%",
                 ),
-                justify="between",
-                align="center",
+                align="start",
+                spacing="2",
                 width="100%",
             ),
-            align="start",
+            align="center",
             spacing="3",
+            width="100%",
         ),
         width="100%",
-        max_width="300px",
+        min_height="190px",
+        padding="3",
+        background_color="#151515",
+        border="1px solid #292929",
+        border_radius="12px",
+        _hover={"border_color": "#F2A900", "transform": "translateY(-2px)"},
+        transition="all 180ms ease",
     )
 
 
@@ -242,41 +274,227 @@ def resumo_carrinho() -> rx.Component:
     )
 
 
+def card_recomendacao(produto: dict) -> rx.Component:
+    return rx.card(
+        rx.hstack(
+            rx.image(
+                src=produto["imagem"],
+                alt=nome_produto(produto),
+                height="112px",
+                width="96px",
+                object_fit="contain",
+                border_radius="md",
+                flex_shrink="0",
+            ),
+            rx.vstack(
+                rx.hstack(
+                    rx.cond(
+                        produto["is_primary"],
+                        rx.badge(
+                            "Recomendação Principal",
+                            background_color="#F2A900",
+                            color="#101010",
+                        ),
+                        rx.cond(
+                            produto["is_alternative"],
+                            rx.badge(
+                                "Opção Alternativa",
+                                background_color="#303030",
+                                color="#F2A900",
+                            ),
+                            rx.badge(
+                                "RECOMENDADO",
+                                background_color="#F2A900",
+                                color="#101010",
+                            ),
+                        ),
+                    ),
+                    rx.text(
+                        produto["marca"],
+                        size="1",
+                        color="#A6A6A6",
+                    ),
+                    justify="between",
+                    align="center",
+                    width="100%",
+                    flex_wrap="wrap",
+                ),
+                rx.heading(
+                    nome_produto(produto),
+                    size="3",
+                    color="#F4F4F4",
+                    line_height="1.2",
+                ),
+                rx.text(
+                    produto["descricao"],
+                    size="1",
+                    color="#A6A6A6",
+                    line_height="1.5",
+                ),
+                rx.box(
+                    rx.vstack(
+                        rx.text(
+                            "Por que foi recomendado",
+                            size="1",
+                            weight="bold",
+                            color="#F2A900",
+                        ),
+                        rx.text(
+                            produto["justificativa"],
+                            size="1",
+                            color="#D4D4D4",
+                            line_height="1.5",
+                        ),
+                        align="start",
+                        spacing="1",
+                        width="100%",
+                    ),
+                    padding="2",
+                    border_radius="8px",
+                    background_color="#202020",
+                    border="1px solid #303030",
+                    width="100%",
+                ),
+                rx.text(
+                    "R$ ",
+                    produto["preco_base"],
+                    size="4",
+                    weight="bold",
+                    color="#F2A900",
+                ),
+                rx.text(
+                    produto["variacoes_texto"],
+                    size="1",
+                    color="#A6A6A6",
+                ),
+                rx.cond(
+                    produto["opcoes_variacao"].length() > 0,
+                    rx.select.root(
+                        rx.select.trigger(
+                            placeholder="Selecione uma variação",
+                            color="#F4F4F4",
+                            background_color="#222222",
+                            border="1px solid #383838",
+                            _focus={
+                                "border_color": "#F2A900",
+                                "box_shadow": "0 0 0 1px #F2A900",
+                            },
+                        ),
+                        rx.select.content(
+                            rx.select.group(
+                                rx.foreach(
+                                    produto["opcoes_variacao"],
+                                    lambda opcao: rx.select.item(
+                                        opcao["rotulo"],
+                                        value=opcao["valor"],
+                                    ),
+                                )
+                            ),
+                            background_color="#222222",
+                            color="#F4F4F4",
+                        ),
+                        value=produto["variacao_selecionada"],
+                        on_change=lambda variation_index: ProductState.selecionar_variacao(
+                            produto["product_key"],
+                            variation_index,
+                        ),
+                        width="100%",
+                    ),
+                    rx.fragment(),
+                ),
+                rx.button(
+                    "Adicionar ao Carrinho",
+                    on_click=ProductState.adicionar_ao_carrinho(
+                        produto["product_key"]
+                    ),
+                    background_color="#F2A900",
+                    color="#101010",
+                    font_weight="bold",
+                    border_radius="8px",
+                    _hover={"background_color": "#FFC23D"},
+                    width="100%",
+                ),
+                align="start",
+                spacing="2",
+                width="100%",
+            ),
+            align="center",
+            spacing="3",
+            width="100%",
+        ),
+        width="100%",
+        min_height="230px",
+        padding="3",
+        border_radius="12px",
+        border="1px solid #292929",
+        background_color="#151515",
+        _hover={
+            "border_color": "#F2A900",
+            "transform": "translateY(-2px)",
+        },
+        transition="all 180ms ease",
+    )
+
+
 def painel_assistente() -> rx.Component:
     return rx.card(
         rx.vstack(
-            rx.heading("Assistente de suplementação", size="5"),
+            rx.vstack(
+                rx.heading(
+                    "Assistente de suplementação",
+                    size="5",
+                    color="#F4F4F4",
+                ),
+                rx.box(
+                    width="42px",
+                    height="3px",
+                    background_color="#F2A900",
+                    border_radius="full",
+                ),
+                align="start",
+                spacing="1",
+            ),
             rx.text(
                 "Escolha seu objetivo e informe o orçamento máximo para receber "
-                "uma seleção de produtos disponíveis."
+                "uma seleção de produtos disponíveis.",
+                color="#C2C2C2",
             ),
             rx.cond(
                 ProductState.restricoes_selecionadas.length() > 0,
-                rx.callout(
+                rx.box(
                     rx.hstack(
                         rx.text("⚠️", aria_hidden="true"),
                         rx.text(
                             "Consulte um profissional de saúde ou nutricionista "
                             "antes de ingerir qualquer suplemento.",
                             weight="bold",
+                            color="#FFE3A0",
                         ),
                         align="center",
                         spacing="2",
                     ),
-                    color_scheme="red",
+                    background_color="#382713",
+                    border="1px solid #9B5E11",
+                    border_radius="8px",
+                    padding="3",
                     width="100%",
+                    role="alert",
                 ),
-                rx.callout(
+                rx.box(
                     rx.hstack(
                         rx.text("ℹ️", aria_hidden="true"),
                         rx.text(
                             "Consulte um profissional de saúde ou nutricionista "
-                            "antes de ingerir qualquer suplemento."
+                            "antes de ingerir qualquer suplemento.",
+                            color="#D4D4D4",
                         ),
                         align="center",
                         spacing="2",
                     ),
-                    color_scheme="blue",
+                    background_color="#1B1B1B",
+                    border="1px solid #303030",
+                    border_radius="8px",
+                    padding="3",
                     width="100%",
                 ),
             ),
@@ -284,7 +502,7 @@ def painel_assistente() -> rx.Component:
                 ProductState.objetivos_disponiveis.length() == 0,
                 rx.text(
                     "Nenhum produto em estoque possui um objetivo cadastrado no catálogo.",
-                    color="orange",
+                    color="#F2A900",
                 ),
                 rx.fragment(),
             ),
@@ -297,7 +515,7 @@ def painel_assistente() -> rx.Component:
                         ProductState.erro_carregamento,
                         "Carregando o catálogo para gerar recomendações...",
                     ),
-                    color="red",
+                    color="#FCA5A5",
                 ),
             ),
             rx.select(
@@ -306,6 +524,14 @@ def painel_assistente() -> rx.Component:
                 on_change=ProductState.selecionar_objetivo,
                 placeholder="Selecione um objetivo",
                 width="100%",
+                color="#F4F4F4",
+                background_color="#222222",
+                border="1px solid #383838",
+                border_radius="8px",
+                _focus={
+                    "border_color": "#F2A900",
+                    "box_shadow": "0 0 0 1px #F2A900",
+                },
             ),
             rx.input(
                 type="number",
@@ -315,14 +541,30 @@ def painel_assistente() -> rx.Component:
                 value=ProductState.orcamento_input,
                 on_change=ProductState.atualizar_orcamento,
                 width="100%",
+                color="#F4F4F4",
+                background_color="#222222",
+                border="1px solid #383838",
+                border_radius="8px",
+                _placeholder={"color": "#8D8D8D"},
+                _focus={
+                    "border_color": "#F2A900",
+                    "box_shadow": "0 0 0 1px #F2A900",
+                },
             ),
-            rx.heading("Restrições de saúde ou alimentação", size="3"),
+            rx.heading(
+                "Restrições de saúde ou alimentação",
+                size="3",
+                color="#F4F4F4",
+            ),
             rx.text(
                 "Marque todas as restrições que deseja considerar. "
-                "Produtos com alertas correspondentes serão excluídos."
+                "Produtos com alertas correspondentes serão excluídos.",
+                color="#A6A6A6",
             ),
             rx.checkbox(
                 text="Intolerância à Lactose",
+                color="#E5E5E5",
+                accent_color="#F2A900",
                 checked=ProductState.restricoes_selecionadas.contains(
                     "lactose"
                 ),
@@ -332,6 +574,8 @@ def painel_assistente() -> rx.Component:
             ),
             rx.checkbox(
                 text="Diabetes (Restrição de Açúcar)",
+                color="#E5E5E5",
+                accent_color="#F2A900",
                 checked=ProductState.restricoes_selecionadas.contains(
                     "acucar"
                 ),
@@ -341,6 +585,8 @@ def painel_assistente() -> rx.Component:
             ),
             rx.checkbox(
                 text="Vegano (Restrição de Origem Animal)",
+                color="#E5E5E5",
+                accent_color="#F2A900",
                 checked=ProductState.restricoes_selecionadas.contains(
                     "origem_animal"
                 ),
@@ -351,14 +597,22 @@ def painel_assistente() -> rx.Component:
             rx.button(
                 "Gerar recomendação",
                 on_click=ProductState.gerar_recomendacao,
-                color_scheme="orange",
+                background_color="#F2A900",
+                color="#101010",
+                font_weight="bold",
+                border_radius="8px",
+                _hover={"background_color": "#FFC23D"},
                 width="100%",
             ),
             rx.cond(
                 ProductState.mensagem_assistente != "",
                 rx.text(
                     ProductState.mensagem_assistente,
-                    color=rx.cond(ProductState.assistente_erro, "red", "green"),
+                    color=rx.cond(
+                        ProductState.assistente_erro,
+                        "#FCA5A5",
+                        "#86EFAC",
+                    ),
                     role="status",
                 ),
                 rx.fragment(),
@@ -370,144 +624,13 @@ def painel_assistente() -> rx.Component:
                     rx.grid(
                         rx.foreach(
                             ProductState.produtos_recomendados_com_variacoes,
-                            lambda produto: rx.card(
-                                rx.vstack(
-                                    rx.image(
-                                        src=produto["imagem"],
-                                        alt=nome_produto(produto),
-                                        height="150px",
-                                        width="100%",
-                                        object_fit="contain",
-                                        border_radius="md",
-                                    ),
-                                    rx.cond(
-                                        produto["is_primary"],
-                                        rx.badge(
-                                            "Recomendação Principal",
-                                            color_scheme="orange",
-                                            variant="solid",
-                                        ),
-                                        rx.cond(
-                                            produto["is_alternative"],
-                                            rx.badge(
-                                                "Opção Alternativa",
-                                                color_scheme="blue",
-                                                variant="soft",
-                                            ),
-                                            rx.fragment(),
-                                        ),
-                                    ),
-                                    rx.hstack(
-                                        rx.vstack(
-                                            rx.heading(
-                                                nome_produto(produto),
-                                                size="4",
-                                            ),
-                                            rx.text(
-                                                produto["marca"],
-                                                size="2",
-                                                color="gray",
-                                            ),
-                                            align="start",
-                                            spacing="1",
-                                        ),
-                                        rx.badge(
-                                            "R$ ",
-                                            produto["preco_base"],
-                                            color_scheme="green",
-                                            variant="soft",
-                                        ),
-                                        justify="between",
-                                        align="center",
-                                        width="100%",
-                                    ),
-                                    rx.text(
-                                        produto["descricao"],
-                                        size="3",
-                                        color="gray",
-                                        line_height="1.6",
-                                    ),
-                                    rx.box(
-                                        rx.vstack(
-                                            rx.text(
-                                                "Por que foi recomendado",
-                                                size="2",
-                                                weight="bold",
-                                            ),
-                                            rx.text(
-                                                produto["justificativa"],
-                                                size="2",
-                                                line_height="1.5",
-                                            ),
-                                            align="start",
-                                            spacing="1",
-                                            width="100%",
-                                        ),
-                                        padding="3",
-                                        border_radius="md",
-                                        background="gray.2",
-                                        width="100%",
-                                    ),
-                                    rx.divider(),
-                                    rx.text(
-                                        produto["variacoes_texto"],
-                                        size="2",
-                                        color="gray",
-                                    ),
-                                    rx.cond(
-                                        produto["opcoes_variacao"].length() > 0,
-                                        rx.select.root(
-                                            rx.select.trigger(
-                                                placeholder="Selecione uma variação"
-                                            ),
-                                            rx.select.content(
-                                                rx.select.group(
-                                                    rx.foreach(
-                                                        produto[
-                                                            "opcoes_variacao"
-                                                        ],
-                                                        lambda opcao: rx.select.item(
-                                                            opcao["rotulo"],
-                                                            value=opcao["valor"],
-                                                        ),
-                                                    )
-                                                )
-                                            ),
-                                            value=produto[
-                                                "variacao_selecionada"
-                                            ],
-                                            on_change=lambda variation_index: ProductState.selecionar_variacao(
-                                                produto["product_key"],
-                                                variation_index,
-                                            ),
-                                            width="100%",
-                                        ),
-                                        rx.fragment(),
-                                    ),
-                                    rx.button(
-                                        "Adicionar ao Carrinho",
-                                        on_click=ProductState.adicionar_ao_carrinho(
-                                            produto["product_key"]
-                                        ),
-                                        color_scheme="green",
-                                        width="100%",
-                                    ),
-                                    align="start",
-                                    spacing="3",
-                                    width="100%",
-                                ),
-                                width="100%",
-                                padding="4",
-                                border_radius="lg",
-                                border="1px solid",
-                                border_color="gray.5",
-                                box_shadow="sm",
-                            ),
+                            card_recomendacao,
                         ),
                         columns=rx.breakpoints(
                             initial="1",
                             sm="2",
-                            lg="3",
+                            lg="2",
+                            xl="3",
                         ),
                         spacing="4",
                         width="100%",
@@ -515,7 +638,11 @@ def painel_assistente() -> rx.Component:
                     rx.button(
                         "Adicionar Kit Completo ao Carrinho",
                         on_click=ProductState.adicionar_kit_ao_carrinho,
-                        color_scheme="orange",
+                        background_color="#F2A900",
+                        color="#101010",
+                        font_weight="bold",
+                        border_radius="8px",
+                        _hover={"background_color": "#FFC23D"},
                         size="3",
                         width="100%",
                     ),
@@ -528,7 +655,11 @@ def painel_assistente() -> rx.Component:
                 ProductState.mensagem_carrinho != "",
                 rx.text(
                     ProductState.mensagem_carrinho,
-                    color=rx.cond(ProductState.carrinho_erro, "red", "green"),
+                    color=rx.cond(
+                        ProductState.carrinho_erro,
+                        "#FCA5A5",
+                        "#86EFAC",
+                    ),
                     role="status",
                 ),
                 rx.fragment(),
@@ -537,30 +668,40 @@ def painel_assistente() -> rx.Component:
                 ProductState.recomendacao_processada,
                 rx.card(
                     rx.vstack(
-                        rx.heading("Resumo financeiro", size="3"),
+                        rx.heading(
+                            "Resumo financeiro",
+                            size="3",
+                            color="#F4F4F4",
+                        ),
                         rx.hstack(
-                            rx.text("Orçamento informado"),
+                            rx.text("Orçamento informado", color="#C2C2C2"),
                             rx.text(
                                 ProductState.resumo_financeiro["orcamento"],
                                 weight="bold",
+                                color="#F4F4F4",
                             ),
                             justify="between",
                             width="100%",
                         ),
                         rx.hstack(
-                            rx.text("Total do kit recomendado"),
+                            rx.text(
+                                "Total do kit recomendado",
+                                color="#C2C2C2",
+                            ),
                             rx.text(
                                 ProductState.resumo_financeiro["total"],
                                 weight="bold",
+                                color="#F2A900",
                             ),
                             justify="between",
                             width="100%",
                         ),
                         rx.hstack(
-                            rx.text("Saldo restante"),
+                            rx.text("Saldo restante", color="#C2C2C2"),
                             rx.text(
                                 ProductState.resumo_financeiro["saldo"],
                                 weight="bold",
+                                color="#F4F4F4",
                             ),
                             justify="between",
                             width="100%",
@@ -571,6 +712,9 @@ def painel_assistente() -> rx.Component:
                     ),
                     width="100%",
                     padding="4",
+                    background_color="#151515",
+                    border="1px solid #292929",
+                    border_radius="12px",
                 ),
                 rx.fragment(),
             ),
@@ -579,99 +723,454 @@ def painel_assistente() -> rx.Component:
             width="100%",
         ),
         width="100%",
-        max_width="720px",
+        max_width="100%",
+        padding="5",
+        background_color="#111111",
+        border="1px solid #292929",
+        border_radius="14px",
+        box_shadow="0 18px 40px rgba(0, 0, 0, 0.28)",
     )
 
 
 def index() -> rx.Component:
-    return rx.container(
+    return rx.box(
         rx.vstack(
-            # Cabeçalho da Loja
             rx.hstack(
-                rx.heading("Suplementa+", size="8", weight="bold", color_scheme="orange"),
-                rx.link(
-                    rx.button(
-                        "Carrinho (",
-                        ProductState.quantidade_carrinho,
-                        ")",
-                        color_scheme="green",
-                        variant="soft",
+                rx.hstack(
+                    rx.text("🚚", color="#F2A900"),
+                    rx.vstack(
+                        rx.text("Frete Grátis", size="1", weight="bold"),
+                        rx.text(
+                            "Em compras acima de R$ 199",
+                            size="1",
+                            color="#A6A6A6",
+                        ),
+                        spacing="0",
                     ),
-                    href="/carrinho",
+                    align="center",
+                    spacing="2",
                 ),
-                rx.button(
-                    rx.cond(
-                        ProductState.assistente_aberto,
-                        "Fechar assistente",
-                        "Ajuda para escolher (Assistente)",
+                rx.hstack(
+                    rx.text("♢", color="#F2A900"),
+                    rx.vstack(
+                        rx.text("Compra Segura", size="1", weight="bold"),
+                        rx.text("Seus dados protegidos", size="1", color="#A6A6A6"),
+                        spacing="0",
                     ),
-                    on_click=ProductState.alternar_assistente,
-                    color_scheme="orange",
-                    variant="outline",
+                    align="center",
+                    spacing="2",
+                ),
+                rx.hstack(
+                    rx.text("▣", color="#F2A900"),
+                    rx.vstack(
+                        rx.text("Até 12x Sem Juros", size="1", weight="bold"),
+                        rx.text("No cartão de crédito", size="1", color="#A6A6A6"),
+                        spacing="0",
+                    ),
+                    align="center",
+                    spacing="2",
+                ),
+                rx.hstack(
+                    rx.text("☏", color="#F2A900"),
+                    rx.vstack(
+                        rx.text(
+                            "Atendimento Especializado",
+                            size="1",
+                            weight="bold",
+                        ),
+                        rx.text("Tire suas dúvidas", size="1", color="#A6A6A6"),
+                        spacing="0",
+                    ),
+                    align="center",
+                    spacing="2",
                 ),
                 justify="between",
                 align="center",
                 width="100%",
-                padding_y="4",
-            ),
-
-            rx.divider(),
-
-            rx.cond(
-                ProductState.checkout_mensagem != "",
-                rx.callout(
-                    ProductState.checkout_mensagem,
-                    color_scheme="green",
-                    role="status",
-                    width="100%",
-                ),
-                rx.fragment(),
-            ),
-
-            rx.cond(
-                ProductState.assistente_aberto,
-                painel_assistente(),
-                rx.fragment(),
-            ),
-
-            # Seção de Categorias
-            rx.hstack(
-                rx.foreach(
-                    ProductState.categorias,
-                    lambda cat: rx.badge(cat["nome"], variant="soft", cursor="pointer", size="3")
-                ),
-                spacing="3",
+                max_width="1120px",
+                margin_x="auto",
                 padding_y="2",
             ),
-
-            # Vitrine de Produtos em Grid
-            rx.cond(
-                ProductState.produtos.length() > 0,
-                rx.grid(
-                    rx.foreach(
-                        ProductState.produtos_catalogo_visualizacao,
-                        card_produto,
+            background_color="#101010",
+            border_bottom="1px solid #272727",
+            width="100%",
+            padding_x="4",
+        ),
+        rx.box(
+            rx.hstack(
+                rx.link(
+                    rx.vstack(
+                        rx.heading(
+                            "Suplementa+",
+                            size="6",
+                            weight="bold",
+                            color="#F4F4F4",
+                            letter_spacing="-0.06em",
+                        ),
+                        rx.text(
+                            "MAIS SAÚDE. MAIS RESULTADOS",
+                            size="1",
+                            color="#A6A6A6",
+                            letter_spacing="0.12em",
+                        ),
+                        spacing="0",
+                        align="start",
                     ),
-                    columns=rx.breakpoints(initial="1", sm="2", md="3"),
-                    spacing="4",
-                    width="100%",
+                    href="/",
+                ),
+                rx.hstack(
+                    rx.link("Início", href="#inicio", color="#F2A900"),
+                    rx.link("Categorias", href="#categorias", color="#F4F4F4"),
+                    rx.link("Ofertas", href="#destaques", color="#F4F4F4"),
+                    rx.link("Blog", href="#destaques", color="#F4F4F4"),
+                    rx.link("Contato", href="#beneficios", color="#F4F4F4"),
+                    spacing="5",
+                    display=rx.breakpoints(initial="none", lg="flex"),
+                ),
+                rx.hstack(
+                    rx.input(
+                        placeholder="⌕  O que você está procurando?",
+                        size="2",
+                        background_color="#1A1A1A",
+                        border="1px solid #292929",
+                        color="#F4F4F4",
+                        border_radius="full",
+                        width=rx.breakpoints(initial="150px", md="220px"),
+                    ),
+                    rx.button(
+                        "♙",
+                        variant="ghost",
+                        color="#F4F4F4",
+                        aria_label="Conta do utilizador",
+                    ),
+                    rx.link(
+                        rx.button(
+                            "🛒 ",
+                            ProductState.quantidade_carrinho,
+                            variant="ghost",
+                            color="#F2A900",
+                            aria_label="Abrir carrinho",
+                        ),
+                        href="/carrinho",
+                    ),
+                    rx.button(
+                        rx.cond(
+                            ProductState.assistente_aberto,
+                            "Fechar assistente",
+                            "Assistente",
+                        ),
+                        on_click=ProductState.alternar_assistente,
+                        variant="outline",
+                        color="#F2A900",
+                        border_color="#F2A900",
+                        display=rx.breakpoints(initial="none", md="flex"),
+                    ),
+                    align="center",
+                    spacing="2",
+                ),
+                justify="between",
+                align="center",
+                width="100%",
+                max_width="1120px",
+                margin_x="auto",
+                padding_y="3",
+            ),
+            background_color="#080808",
+            border_bottom="1px solid #242424",
+            width="100%",
+            padding_x="4",
+        ),
+        rx.box(
+            rx.grid(
+                rx.vstack(
+                    rx.text(
+                        "SUPLEMENTOS DE QUALIDADE\nPARA O SEU MELHOR DESEMPENHO",
+                        size="2",
+                        weight="bold",
+                        color="#F2A900",
+                        letter_spacing="0.08em",
+                    ),
+                    rx.heading(
+                        "EVOLUA SUA",
+                        size=rx.breakpoints(initial="7", md="9"),
+                        weight="bold",
+                        color="#FFFFFF",
+                        line_height="0.95",
+                    ),
+                    rx.heading(
+                        "VERSÃO MAIS FORTE",
+                        size=rx.breakpoints(initial="6", md="7"),
+                        weight="bold",
+                        color="#F2A900",
+                        line_height="0.95",
+                    ),
+                    rx.text(
+                        "Suplementação de qualidade para acompanhar cada etapa da sua evolução.",
+                        size="3",
+                        color="#D0D0D0",
+                        max_width="460px",
+                    ),
+                    rx.link(
+                        rx.button(
+                            "COMPRAR AGORA  →",
+                            background_color="#F2A900",
+                            color="#111111",
+                            size="3",
+                            border_radius="full",
+                            padding_x="7",
+                            _hover={"background_color": "#FFC23D"},
+                        ),
+                        href="#destaques",
+                    ),
+                    rx.hstack(
+                        rx.text("♢ PRODUTOS ORIGINAIS", size="1", color="#F4F4F4"),
+                        rx.text(
+                            "🚚 ENVIO PARA TODO O BRASIL",
+                            size="1",
+                            color="#F4F4F4",
+                        ),
+                        rx.text("♙ COMPRA SEGURA", size="1", color="#F4F4F4"),
+                        spacing="4",
+                        flex_wrap="wrap",
+                        padding_top="3",
+                    ),
+                    align="start",
+                    spacing="3",
+                    padding_y=rx.breakpoints(initial="8", md="12"),
                 ),
                 rx.cond(
-                    ProductState.erro_carregamento != "",
-                    rx.text(ProductState.erro_carregamento, color="red"),
-                    rx.cond(
-                        ProductState.produtos_carregados,
-                        rx.text("Não há produtos disponíveis no catálogo.", color="gray"),
-                        rx.text("Carregando catálogo de suplementos...", color="gray"),
+                    ProductState.produtos_catalogo_visualizacao.length() > 0,
+                    rx.image(
+                        src=ProductState.produtos_catalogo_visualizacao[0]["imagem"],
+                        alt=ProductState.produtos_catalogo_visualizacao[0]["nome"],
+                        height=rx.breakpoints(initial="240px", md="340px"),
+                        width="100%",
+                        object_fit="contain",
+                        filter="drop-shadow(0 18px 35px rgba(242, 169, 0, 0.18))",
                     ),
+                    rx.box(),
                 ),
+                columns=rx.breakpoints(initial="1", md="2"),
+                spacing="5",
+                align="center",
+                width="100%",
             ),
-            
-            spacing="5",
+            id="inicio",
+            max_width="1120px",
+            margin_x="auto",
+            padding_x="4",
+            background_image=(
+                "radial-gradient(ellipse at 78% 48%, "
+                "rgba(242,169,0,0.12), transparent 42%), "
+                "linear-gradient(115deg, #090909 0%, #11100d 58%, #080808 100%)"
+            ),
+            border_bottom="1px solid #292929",
             width="100%",
         ),
+        rx.container(
+            rx.vstack(
+                rx.cond(
+                    ProductState.checkout_mensagem != "",
+                    rx.callout(
+                        ProductState.checkout_mensagem,
+                        color_scheme="green",
+                        role="status",
+                        width="100%",
+                    ),
+                    rx.fragment(),
+                ),
+                rx.cond(
+                    ProductState.assistente_aberto,
+                    painel_assistente(),
+                    rx.fragment(),
+                ),
+                rx.vstack(
+                    rx.hstack(
+                        rx.vstack(
+                            rx.heading(
+                                "CATEGORIAS",
+                                size="5",
+                                weight="bold",
+                                color="#F4F4F4",
+                            ),
+                            rx.box(
+                                width="34px",
+                                height="3px",
+                                background_color="#F2A900",
+                                border_radius="full",
+                            ),
+                            spacing="1",
+                            align="start",
+                        ),
+                        rx.link(
+                            rx.text("Ver todas  →", size="2", color="#F2A900"),
+                            href="#categorias",
+                        ),
+                        justify="between",
+                        align="end",
+                        width="100%",
+                    ),
+                    rx.grid(
+                        rx.foreach(
+                            ProductState.categorias,
+                            lambda cat: rx.vstack(
+                                rx.text("✦", size="6", color="#F2A900"),
+                                rx.text(
+                                    cat["nome"],
+                                    size="1",
+                                    weight="bold",
+                                    color="#F4F4F4",
+                                    text_align="center",
+                                ),
+                                justify="center",
+                                align="center",
+                                spacing="2",
+                                width="100%",
+                                min_height="76px",
+                                padding="3",
+                                border="1px solid #292929",
+                                border_radius="10px",
+                                background_color="#101010",
+                                _hover={"border_color": "#F2A900"},
+                            ),
+                        ),
+                        id="categorias",
+                        columns=rx.breakpoints(
+                            initial="2",
+                            sm="3",
+                            lg="7",
+                        ),
+                        spacing="3",
+                        width="100%",
+                    ),
+                    width="100%",
+                    spacing="3",
+                    padding_top="7",
+                ),
+                rx.vstack(
+                    rx.hstack(
+                        rx.vstack(
+                            rx.heading(
+                                "DESTAQUES",
+                                size="5",
+                                weight="bold",
+                                color="#F4F4F4",
+                            ),
+                            rx.box(
+                                width="34px",
+                                height="3px",
+                                background_color="#F2A900",
+                                border_radius="full",
+                            ),
+                            spacing="1",
+                            align="start",
+                        ),
+                        rx.link(
+                            rx.text("Ver todos  →", size="2", color="#F2A900"),
+                            href="#destaques",
+                        ),
+                        justify="between",
+                        align="end",
+                        width="100%",
+                    ),
+                    rx.cond(
+                        ProductState.produtos.length() > 0,
+                        rx.grid(
+                            rx.foreach(
+                                ProductState.produtos_catalogo_visualizacao,
+                                card_produto,
+                            ),
+                            columns=rx.breakpoints(
+                                initial="1",
+                                sm="2",
+                                lg="4",
+                            ),
+                            spacing="3",
+                            width="100%",
+                        ),
+                        rx.cond(
+                            ProductState.erro_carregamento != "",
+                            rx.text(
+                                ProductState.erro_carregamento,
+                                color="#F87171",
+                            ),
+                            rx.cond(
+                                ProductState.produtos_carregados,
+                                rx.text(
+                                    "Não há produtos disponíveis no catálogo.",
+                                    color="#A6A6A6",
+                                ),
+                                rx.text(
+                                    "Carregando catálogo de suplementos...",
+                                    color="#A6A6A6",
+                                ),
+                            ),
+                        ),
+                    ),
+                    id="destaques",
+                    width="100%",
+                    spacing="3",
+                    padding_top="7",
+                ),
+                rx.hstack(
+                    rx.text("🎁", size="8", color="#F2A900"),
+                    rx.vstack(
+                        rx.text(
+                            "PROGRAMA DE FIDELIDADE",
+                            weight="bold",
+                            color="#F2A900",
+                            size="4",
+                        ),
+                        rx.text(
+                            "Acumule pontos e troque por descontos!",
+                            color="#D0D0D0",
+                            size="2",
+                        ),
+                        spacing="1",
+                        align="start",
+                    ),
+                    rx.link(
+                        rx.button(
+                            "SAIBA MAIS  →",
+                            variant="outline",
+                            color="#F2A900",
+                            border_color="#F2A900",
+                            border_radius="full",
+                        ),
+                        href="#beneficios",
+                    ),
+                    id="beneficios",
+                    justify="between",
+                    align="center",
+                    width="100%",
+                    padding="5",
+                    margin_top="5",
+                    border="1px solid #493710",
+                    border_radius="12px",
+                    background_image=(
+                        "linear-gradient(110deg, "
+                        "rgba(242,169,0,0.14), #111111 48%, #090909)"
+                    ),
+                ),
+                spacing="5",
+                width="100%",
+                max_width="1120px",
+                padding_x="4",
+                padding_bottom="8",
+                margin_x="auto",
+                color="#F4F4F4",
+            ),
+            width="100%",
+            max_width="100%",
+            padding="0",
+            background_color="#090909",
+        ),
         on_mount=ProductState.carregar_dados,
-        padding="4",
+        width="100%",
+        min_height="100vh",
+        background_color="#090909",
+        font_family="Arial, Helvetica, sans-serif",
+        color="#F4F4F4",
     )
 
 
