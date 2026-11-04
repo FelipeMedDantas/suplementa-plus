@@ -92,6 +92,7 @@ class CartItemView(TypedDict):
     cart_index: str
     nome: str
     imagem: str
+    em_estoque: bool
     variacao_texto: str
     variacao_indice: str
     tem_variacoes: bool
@@ -398,6 +399,7 @@ def _build_cart_item(
         "id": product_id,
         "nome": product_name(product),
         "imagem": product.get("imagem") or product.get("imagem_url") or "",
+        "em_estoque": _positive_stock(product),
         "preco_base": str(product.get("preco_base", "")),
         "preco_unitario": str(unit_price.quantize(Decimal("0.01"))),
         "quantidade": 1,
@@ -1142,3 +1144,206 @@ class ProductState(rx.State):
             self.mensagem_assistente = (
                 "Não há produtos disponíveis para esse objetivo dentro do orçamento."
             )
+
+
+XANO_AUTH_BASE_URL = "https://x8ki-letl-twmt.n7.xano.io/api:vForgZRM/auth"
+
+
+def _auth_error_message(response: requests.Response | None) -> str:
+    """Return a safe, useful error message supplied by the authentication API."""
+    if response is None:
+        return ""
+    try:
+        payload = response.json()
+    except ValueError:
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    message = payload.get("message") or payload.get("error")
+    return message.strip() if isinstance(message, str) else ""
+
+
+def _auth_user(payload: dict[str, Any]) -> dict[str, Any]:
+    """Extract the user whether Xano returns it nested or at the top level."""
+    user = payload.get("user")
+    return user if isinstance(user, dict) else payload
+
+
+class AuthState(ProductState):
+    email: str = ""
+    password: str = ""
+    nome: str = ""
+    token: str = rx.LocalStorage("", name="suplementa_plus_auth_token")
+    role: str = ""
+    auth_error: str = ""
+    auth_message: str = ""
+
+    @rx.var
+    def is_logged_in(self) -> bool:
+        return bool(self.token.strip())
+
+    @rx.event
+    def login(self):
+        self.auth_error = ""
+        self.auth_message = ""
+        email = self.email.strip()
+        if not email or not self.password:
+            self.auth_error = "Informe o e-mail e a senha."
+            return
+
+        try:
+            response = requests.post(
+                f"{XANO_AUTH_BASE_URL}/login",
+                json={"email": email, "password": self.password},
+                timeout=10,
+            )
+        except requests.RequestException as error:
+            print(f"Falha na requisição de login ao Xano: {error}")
+            self.auth_error = (
+                "Não foi possível conectar ao serviço de autenticação. "
+                "Tente novamente."
+            )
+            return
+
+        if not response.ok:
+            self.auth_error = _auth_error_message(response) or (
+                f"Não foi possível entrar (HTTP {response.status_code})."
+            )
+            return
+
+        try:
+            payload = response.json()
+        except ValueError:
+            self.auth_error = (
+                "O serviço de autenticação retornou uma resposta inválida."
+            )
+            return
+        if not isinstance(payload, dict):
+            self.auth_error = (
+                "O serviço de autenticação retornou uma resposta inválida."
+            )
+            return
+
+        token = payload.get("authToken") or payload.get("auth_token") or payload.get(
+            "token"
+        )
+        if not isinstance(token, str) or not token.strip():
+            self.auth_error = (
+                "O serviço de autenticação não retornou um token válido."
+            )
+            return
+
+        user = _auth_user(payload)
+        role = user.get("role")
+        self.token = token.strip()
+        self.email = str(user.get("email") or email)
+        self.nome = str(user.get("nome") or user.get("name") or "")
+        self.role = (
+            role
+            if isinstance(role, str) and role in {"cliente", "admin"}
+            else ""
+        )
+        self.password = ""
+
+    @rx.event
+    def signup(self):
+        self.auth_error = ""
+        self.auth_message = ""
+        email = self.email.strip()
+        if not email or not self.password:
+            self.auth_error = "Informe o e-mail e a senha para criar a conta."
+            return
+
+        try:
+            response = requests.post(
+                f"{XANO_AUTH_BASE_URL}/signup",
+                json={
+                    "email": email,
+                    "password": self.password,
+                    "role": "cliente",
+                },
+                timeout=10,
+            )
+        except requests.RequestException as error:
+            print(f"Falha na requisição de cadastro ao Xano: {error}")
+            self.auth_error = (
+                "Não foi possível conectar ao serviço de autenticação. "
+                "Tente novamente."
+            )
+            return
+
+        if not response.ok:
+            self.auth_error = _auth_error_message(response) or (
+                f"Não foi possível criar a conta (HTTP {response.status_code})."
+            )
+            return
+
+        self.password = ""
+        self.auth_message = "Conta criada com sucesso. Faça login para continuar."
+
+    @rx.event
+    def logout(self):
+        self.token = ""
+        self.email = ""
+        self.password = ""
+        self.nome = ""
+        self.role = ""
+        self.auth_error = ""
+        self.auth_message = ""
+
+    @rx.event
+    def check_session(self):
+        self.auth_error = ""
+        self.auth_message = ""
+        if not self.token.strip():
+            self.nome = ""
+            self.role = ""
+            return
+
+        try:
+            response = requests.get(
+                f"{XANO_AUTH_BASE_URL}/me",
+                headers={"Authorization": f"Bearer {self.token}"},
+                timeout=10,
+            )
+        except requests.RequestException as error:
+            print(f"Falha ao validar a sessão no Xano: {error}")
+            self.auth_error = (
+                "Não foi possível validar a sessão. Verifique a conexão e tente "
+                "novamente."
+            )
+            return
+
+        if response.status_code in {401, 403}:
+            self.logout()
+            self.auth_error = "Sua sessão expirou. Entre novamente."
+            return
+        if not response.ok:
+            self.auth_error = _auth_error_message(response) or (
+                f"Não foi possível validar a sessão "
+                f"(HTTP {response.status_code})."
+            )
+            return
+
+        try:
+            payload = response.json()
+        except ValueError:
+            self.auth_error = (
+                "O serviço de autenticação retornou uma resposta inválida."
+            )
+            return
+        if not isinstance(payload, dict):
+            self.auth_error = (
+                "O serviço de autenticação retornou uma resposta inválida."
+            )
+            return
+
+        user = _auth_user(payload)
+        role = user.get("role")
+        self.email = str(user.get("email") or self.email)
+        self.nome = str(user.get("nome") or user.get("name") or "")
+        self.role = (
+            role
+            if isinstance(role, str) and role in {"cliente", "admin"}
+            else ""
+        )
