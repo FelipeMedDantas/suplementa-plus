@@ -1,5 +1,5 @@
 import reflex as rx
-from state import ProductState
+from state import AuthState, ProductState
 
 
 def nome_produto(produto: dict) -> rx.Var:
@@ -81,6 +81,51 @@ def card_produto(produto: dict) -> rx.Component:
         border_radius="12px",
         _hover={"border_color": "#F2A900", "transform": "translateY(-2px)"},
         transition="all 180ms ease",
+    )
+
+
+def acao_conta() -> rx.Component:
+    return rx.cond(
+        AuthState.is_logged_in,
+        rx.menu.root(
+            rx.menu.trigger(
+                rx.button(
+                    rx.icon("user"),
+                    rx.cond(AuthState.nome != "", AuthState.nome, "Minha conta"),
+                    variant="ghost",
+                    color="#F4F4F4",
+                    background_color="transparent",
+                    _hover={"background_color": "#1A1A1A"},
+                    aria_label="Menu da conta",
+                ),
+            ),
+            rx.menu.content(
+                rx.menu.item(
+                    rx.hstack(
+                        rx.icon("log-out"),
+                        rx.text("Sair"),
+                        align="center",
+                        spacing="2",
+                    ),
+                    on_select=AuthState.logout,
+                    color="#F4F4F4",
+                    _hover={"background_color": "#292929"},
+                ),
+                background_color="#1A1A1A",
+                color="#F4F4F4",
+                border="1px solid #333333",
+                border_radius="8px",
+                box_shadow="0 12px 30px rgba(0, 0, 0, 0.35)",
+            ),
+        ),
+        rx.button(
+            rx.icon("user"),
+            " Entrar",
+            on_click=AuthState.toggle_modal,
+            variant="ghost",
+            color="#F4F4F4",
+            aria_label="Entrar ou criar conta",
+        ),
     )
 
 
@@ -1018,12 +1063,6 @@ def index() -> rx.Component:
                         border_radius="full",
                         width=rx.breakpoints(initial="150px", md="220px"),
                     ),
-                    rx.button(
-                        "♙",
-                        variant="ghost",
-                        color="#F4F4F4",
-                        aria_label="Conta do utilizador",
-                    ),
                     rx.link(
                         rx.button(
                             "🛒 ",
@@ -1034,6 +1073,7 @@ def index() -> rx.Component:
                         ),
                         href="/carrinho",
                     ),
+                    acao_conta(),
                     rx.button(
                         rx.cond(
                             ProductState.assistente_aberto,
@@ -1338,6 +1378,7 @@ def index() -> rx.Component:
                         "rgba(242,169,0,0.14), #111111 48%, #090909)"
                     ),
                 ),
+                auth_modal(),
                 spacing="5",
                 width="100%",
                 max_width="1440px",
@@ -1364,15 +1405,21 @@ def pagina_carrinho() -> rx.Component:
     return rx.box(
         rx.box(
             rx.vstack(
-                rx.link(
-                    rx.text(
-                        "← Continuar comprando",
-                        color="#F2A900",
-                        weight="medium",
-                        _hover={"color": "#FFC23D"},
+                rx.hstack(
+                    rx.link(
+                        rx.text(
+                            "← Continuar comprando",
+                            color="#F2A900",
+                            weight="medium",
+                            _hover={"color": "#FFC23D"},
+                        ),
+                        href="/",
+                        width="fit-content",
                     ),
-                    href="/",
-                    width="fit-content",
+                    acao_conta(),
+                    justify="between",
+                    align="center",
+                    width="100%",
                 ),
                 rx.hstack(
                     rx.text("🛒", size="8", color="#F2A900"),
@@ -1600,10 +1647,254 @@ def pagina_carrinho() -> rx.Component:
             margin_x="auto",
             padding_x=["1rem", "2rem", "4rem"],
         ),
+        auth_modal(),
         min_height="100vh",
         width="100%",
         background_color="#0A0A0A",
     )
+
+
+def auth_field(label, placeholder, value, on_change, input_type="text"):
+    return rx.vstack(
+        rx.text(label, size="2", color="#D0D0D0", weight="medium"),
+        rx.input(
+            type=input_type,
+            placeholder=placeholder,
+            value=value,
+            on_change=on_change,
+            required=True,
+            width="100%",
+            color="#F4F4F4",
+            background_color="#111111",
+            border="1px solid #383838",
+            border_radius="8px",
+            _focus={
+                "border_color": "#FFB800",
+                "box_shadow": "0 0 0 1px #FFB800",
+            },
+        ),
+        align="start",
+        spacing="2",
+        width="100%",
+    )
+
+
+def auth_modal() -> rx.Component:
+    login_form = rx.vstack(
+        auth_field(
+            "E-mail",
+            "seu@email.com",
+            AuthState.email,
+            AuthState.atualizar_email,
+            "email",
+        ),
+        auth_field(
+            "Senha",
+            "Sua senha",
+            AuthState.password,
+            AuthState.atualizar_senha,
+            "password",
+        ),
+        spacing="4",
+        width="100%",
+    )
+    signup_form = rx.vstack(
+        auth_field(
+            "Nome",
+            "Seu nome",
+            AuthState.nome,
+            AuthState.atualizar_nome,
+        ),
+        auth_field(
+            "E-mail",
+            "seu@email.com",
+            AuthState.email,
+            AuthState.atualizar_email,
+            "email",
+        ),
+        auth_field(
+            "Senha",
+            "Crie uma senha",
+            AuthState.password,
+            AuthState.atualizar_senha,
+            "password",
+        ),
+        auth_field(
+            "Confirmar senha",
+            "Digite novamente sua senha",
+            AuthState.confirm_password,
+            AuthState.atualizar_confirmacao_senha,
+            "password",
+        ),
+        spacing="4",
+        width="100%",
+    )
+
+    return rx.cond(
+        AuthState.show_modal,
+        rx.box(
+            rx.box(
+                rx.vstack(
+                    rx.hstack(
+                        rx.button(
+                            rx.icon("x"),
+                            on_click=AuthState.toggle_modal,
+                            variant="ghost",
+                            color="#B5B5B5",
+                            aria_label="Fechar autenticação",
+                            padding="2",
+                        ),
+                        rx.text(
+                            "Suplementa+",
+                            color="#F4F4F4",
+                            size="4",
+                            weight="bold",
+                        ),
+                        justify="between",
+                        align="center",
+                        width="100%",
+                    ),
+                    rx.heading(
+                        rx.cond(
+                            AuthState.is_login_view,
+                            "Bem-vindo de volta",
+                            "Crie sua conta",
+                        ),
+                        size="6",
+                        color="#F4F4F4",
+                        text_align="center",
+                        width="100%",
+                    ),
+                    rx.text(
+                        rx.cond(
+                            AuthState.is_login_view,
+                            "Entre na sua conta para continuar.",
+                            "Cadastre-se para acompanhar suas recomendações.",
+                        ),
+                        color="#B5B5B5",
+                        size="2",
+                        text_align="center",
+                        width="100%",
+                    ),
+                    rx.cond(AuthState.is_login_view, login_form, signup_form),
+                    rx.cond(
+                        AuthState.auth_error != "",
+                        rx.callout(
+                            AuthState.auth_error,
+                            color_scheme="red",
+                            role="alert",
+                            width="100%",
+                        ),
+                        rx.fragment(),
+                    ),
+                    rx.cond(
+                        AuthState.auth_message != "",
+                        rx.callout(
+                            AuthState.auth_message,
+                            color_scheme="green",
+                            role="status",
+                            width="100%",
+                        ),
+                        rx.fragment(),
+                    ),
+                    rx.cond(
+                        AuthState.is_login_view,
+                        rx.button(
+                            "Entrar",
+                            on_click=AuthState.login,
+                            width="100%",
+                            height="48px",
+                            background_color="#FFB800",
+                            color="#101010",
+                            font_weight="bold",
+                            border_radius="8px",
+                            _hover={"background_color": "#FFC83D"},
+                        ),
+                        rx.button(
+                            "Criar Conta",
+                            on_click=AuthState.signup,
+                            width="100%",
+                            height="48px",
+                            background_color="#FFB800",
+                            color="#101010",
+                            font_weight="bold",
+                            border_radius="8px",
+                            _hover={"background_color": "#FFC83D"},
+                        ),
+                    ),
+                    rx.divider(color="#333333"),
+                    rx.cond(
+                        AuthState.is_login_view,
+                        rx.hstack(
+                            rx.text(
+                                "Não tem conta?",
+                                color="#B5B5B5",
+                                size="2",
+                            ),
+                            rx.button(
+                                "Cadastre-se",
+                                on_click=AuthState.alternar_formulario_auth,
+                                variant="ghost",
+                                color="#FFB800",
+                                size="2",
+                                weight="bold",
+                            ),
+                            justify="center",
+                            flex_wrap="wrap",
+                            spacing="1",
+                            width="100%",
+                        ),
+                        rx.hstack(
+                            rx.text(
+                                "Já tem uma conta?",
+                                color="#B5B5B5",
+                                size="2",
+                            ),
+                            rx.button(
+                                "Entrar",
+                                on_click=AuthState.alternar_formulario_auth,
+                                variant="ghost",
+                                color="#FFB800",
+                                size="2",
+                                weight="bold",
+                            ),
+                            justify="center",
+                            flex_wrap="wrap",
+                            spacing="1",
+                            width="100%",
+                        ),
+                    ),
+                    align="start",
+                    spacing="4",
+                    width="100%",
+                ),
+                width="calc(100% - 2rem)",
+                max_width="440px",
+                max_height="calc(100vh - 2rem)",
+                overflow_y="auto",
+                padding="2rem",
+                background_color="#1A1A1A",
+                color="#F4F4F4",
+                border="1px solid #2B2B2B",
+                border_radius="16px",
+                box_shadow="0 20px 60px rgba(0, 0, 0, 0.5)",
+            ),
+            position="fixed",
+            inset="0",
+            z_index="1000",
+            display="flex",
+            align_items="center",
+            justify_content="center",
+            padding="1rem",
+            background_color="rgba(0, 0, 0, 0.6)",
+            backdrop_filter="blur(8px)",
+            role="dialog",
+            aria_modal="true",
+            aria_label="Autenticação Suplementa+",
+        ),
+        rx.fragment(),
+    )
+
 
 app = rx.App()
 app.add_page(index, title="Suplementa+ | E-commerce")

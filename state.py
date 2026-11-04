@@ -1172,15 +1172,65 @@ def _auth_user(payload: dict[str, Any]) -> dict[str, Any]:
 class AuthState(ProductState):
     email: str = ""
     password: str = ""
+    confirm_password: str = ""
     nome: str = ""
     token: str = rx.LocalStorage("", name="suplementa_plus_auth_token")
     role: str = ""
     auth_error: str = ""
     auth_message: str = ""
+    show_modal: bool = False
+    is_login_view: bool = True
 
     @rx.var
     def is_logged_in(self) -> bool:
         return bool(self.token.strip())
+
+    @rx.event
+    def atualizar_email(self, value: str):
+        self.email = value
+        self.auth_error = ""
+        self.auth_message = ""
+
+    @rx.event
+    def atualizar_senha(self, value: str):
+        self.password = value
+        self.auth_error = ""
+        self.auth_message = ""
+
+    @rx.event
+    def atualizar_confirmacao_senha(self, value: str):
+        self.confirm_password = value
+        self.auth_error = ""
+        self.auth_message = ""
+
+    @rx.event
+    def atualizar_nome(self, value: str):
+        self.nome = value
+        self.auth_error = ""
+        self.auth_message = ""
+
+    @rx.event
+    def toggle_modal(self):
+        self.show_modal = not self.show_modal
+        if not self.show_modal:
+            self._limpar_formulario_auth()
+        else:
+            self.auth_error = ""
+            self.auth_message = ""
+
+    @rx.event
+    def alternar_formulario_auth(self):
+        self.is_login_view = not self.is_login_view
+        self.auth_error = ""
+        self.auth_message = ""
+        self.confirm_password = ""
+
+    def _limpar_formulario_auth(self):
+        self.password = ""
+        self.confirm_password = ""
+        self.auth_error = ""
+        self.auth_message = ""
+        self.is_login_view = True
 
     @rx.event
     def login(self):
@@ -1244,20 +1294,35 @@ class AuthState(ProductState):
             else ""
         )
         self.password = ""
+        self.confirm_password = ""
+        self.show_modal = False
+        self.is_login_view = True
+        yield rx.toast.success(
+            "Login realizado com sucesso!",
+            position="top-right",
+        )
 
     @rx.event
     def signup(self):
         self.auth_error = ""
         self.auth_message = ""
         email = self.email.strip()
+        nome = self.nome.strip()
+        if not nome:
+            self.auth_error = "Informe seu nome para criar a conta."
+            return
         if not email or not self.password:
             self.auth_error = "Informe o e-mail e a senha para criar a conta."
+            return
+        if self.password != self.confirm_password:
+            self.auth_error = "As senhas não coincidem"
             return
 
         try:
             response = requests.post(
                 f"{XANO_AUTH_BASE_URL}/signup",
                 json={
+                    "name": nome,
                     "email": email,
                     "password": self.password,
                     "role": "cliente",
@@ -1279,6 +1344,8 @@ class AuthState(ProductState):
             return
 
         self.password = ""
+        self.confirm_password = ""
+        self.is_login_view = True
         self.auth_message = "Conta criada com sucesso. Faça login para continuar."
 
     @rx.event
@@ -1286,10 +1353,13 @@ class AuthState(ProductState):
         self.token = ""
         self.email = ""
         self.password = ""
+        self.confirm_password = ""
         self.nome = ""
         self.role = ""
         self.auth_error = ""
         self.auth_message = ""
+        self.show_modal = False
+        self.is_login_view = True
 
     @rx.event
     def check_session(self):
