@@ -459,7 +459,7 @@ def resumo_carrinho() -> rx.Component:
             ),
             rx.button(
                 "🔒  Finalizar compra",
-                on_click=ProductState.finalizar_compra,
+                on_click=AuthState.iniciar_checkout,
                 background_color="#F2A900",
                 color="#101010",
                 font_weight="bold",

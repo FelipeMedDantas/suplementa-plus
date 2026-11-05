@@ -1219,6 +1219,28 @@ class AuthState(ProductState):
             self.auth_message = ""
 
     @rx.event
+    async def iniciar_checkout(self):
+        self.checkout_mensagem = ""
+        if not self.carrinho:
+            self.mensagem_carrinho = (
+                "Adicione pelo menos um item antes de finalizar."
+            )
+            self.carrinho_erro = True
+            return
+
+        self.mensagem_carrinho = ""
+        self.carrinho_erro = False
+        if not self.is_logged_in:
+            if not self.show_modal:
+                yield AuthState.toggle_modal
+            yield rx.toast.warning(
+                "Inicie sessão ou crie conta para finalizar a compra."
+            )
+            return
+
+        yield rx.redirect("/checkout")
+
+    @rx.event
     def alternar_formulario_auth(self):
         self.is_login_view = not self.is_login_view
         self.auth_error = ""
