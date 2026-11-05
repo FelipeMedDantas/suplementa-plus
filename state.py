@@ -2,6 +2,10 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from itertools import combinations
 from typing import Any, TypedDict
 
+import asyncio
+
+import asyncio
+
 import reflex as rx
 import requests
 
@@ -1439,3 +1443,152 @@ class AuthState(ProductState):
             if isinstance(role, str) and role in {"cliente", "admin"}
             else ""
         )
+
+
+class CheckoutState(AuthState):
+    cep: str = ""
+    rua: str = ""
+    numero: str = ""
+    complemento: str = ""
+    bairro: str = ""
+    cidade: str = ""
+    estado: str = ""
+    salvar_endereco: bool = False
+    metodo_pagamento: str = "cartao"
+
+    @rx.var
+    def subtotal(self) -> float:
+        subtotal, _, _ = _cart_totals(
+            self.carrinho,
+            self.frete_modalidade,
+        )
+        return float(subtotal)
+
+    @rx.var
+    def frete(self) -> float:
+        _, frete, _ = _cart_totals(
+            self.carrinho,
+            self.frete_modalidade,
+        )
+        return float(frete)
+
+    @rx.var
+    def valor_desconto_pix(self) -> float:
+        if self.metodo_pagamento == "pix":
+            return round(self.subtotal * 0.05, 2)
+        return 0.0
+
+    @rx.var
+    def valor_desconto_pix_formatado(self) -> str:
+        return _format_brl(Decimal(str(self.valor_desconto_pix)))
+
+    @rx.var
+    def valor_total(self) -> float:
+        return round(
+            self.subtotal + self.frete - self.valor_desconto_pix,
+            2,
+        )
+
+    @rx.var
+    def valor_total_formatado(self) -> str:
+        return _format_brl(Decimal(str(self.valor_total)))
+
+    @rx.event
+    def atualizar_cep(self, value: str):
+        self.cep = value
+
+    @rx.event
+    def atualizar_rua(self, value: str):
+        self.rua = value
+
+    @rx.event
+    def atualizar_numero(self, value: str):
+        self.numero = value
+
+    @rx.event
+    def atualizar_complemento(self, value: str):
+        self.complemento = value
+
+    @rx.event
+    def atualizar_bairro(self, value: str):
+        self.bairro = value
+
+    @rx.event
+    def atualizar_cidade(self, value: str):
+        self.cidade = value
+
+    @rx.event
+    def atualizar_estado(self, value: str):
+        self.estado = value
+
+    @rx.event
+    def atualizar_salvar_endereco(self, checked: bool):
+        self.salvar_endereco = bool(checked)
+
+    @rx.event
+    def selecionar_metodo_pagamento(self, value: str):
+        if value not in {"pix", "cartao"}:
+            raise ValueError("Método de pagamento inválido.")
+        self.metodo_pagamento = value
+
+    @rx.event
+    @rx.event
+    async def buscar_cep(self, cep_input: str):
+        cep_digits = "".join(ch for ch in (cep_input or "") if ch.isdigit())
+        self.cep = cep_digits
+        if len(cep_digits) != 8:
+            yield rx.toast.warning(
+                "Informe um CEP válido com 8 dígitos antes de consultar.",
+                position="top-right",
+            )
+            return
+
+        try:
+            response = await asyncio.to_thread(
+                requests.get,
+                f"https://viacep.com.br/ws/{cep_digits}/json/",
+                timeout=10,
+            )
+        except requests.RequestException:
+            yield rx.toast.warning(
+                "Não foi possível consultar o CEP. Preencha o endereço manualmente.",
+                position="top-right",
+            )
+            return
+
+        if response.status_code != 200:
+            yield rx.toast.warning(
+                "Não foi possível localizar este CEP no momento. Tente novamente.",
+                position="top-right",
+            )
+            return
+
+        try:
+            payload = response.json()
+        except ValueError:
+            yield rx.toast.warning(
+                "Resposta inválida do serviço de CEP. Tente novamente.",
+                position="top-right",
+            )
+            return
+
+        if not isinstance(payload, dict) or payload.get("erro"):
+            yield rx.toast.warning(
+                "CEP não encontrado. Preencha o endereço manualmente.",
+                position="top-right",
+            )
+            return
+
+        self.rua = payload.get("logradouro") or self.rua
+        self.bairro = payload.get("bairro") or self.bairro
+        self.cidade = payload.get("localidade") or self.cidade
+        self.estado = payload.get("uf") or self.estado
+        self.complemento = payload.get("complemento") or self.complemento
+        yield rx.toast.success(
+            "Endereço preenchido automaticamente.",
+            position="top-right",
+        )
+
+    @rx.event
+    def finalizar_pedido(self):
+        yield rx.toast.success("Pedido gerado com sucesso!", position="top-right")

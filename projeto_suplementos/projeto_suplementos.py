@@ -1,5 +1,5 @@
 import reflex as rx
-from state import AuthState, ProductState
+from state import AuthState, CheckoutState, ProductState
 
 
 def nome_produto(produto: dict) -> rx.Var:
@@ -1896,10 +1896,355 @@ def auth_modal() -> rx.Component:
     )
 
 
+def checkout_field(
+    label: str,
+    value: str,
+    placeholder: str,
+    on_change=None,
+    on_blur=None,
+    field_type: str = "text",
+    is_disabled: bool = False,
+) -> rx.Component:
+    input_props = {
+        "type": field_type,
+        "value": value,
+        "placeholder": placeholder,
+        "disabled": is_disabled,
+        "width": "100%",
+        "color": "#F4F4F4",
+        "background_color": "#111111",
+        "border": "1px solid #383838",
+        "border_radius": "8px",
+        "_focus": {
+            "border_color": "#FFB800",
+            "box_shadow": "0 0 0 1px #FFB800",
+        },
+    }
+    if on_change is not None:
+        input_props["on_change"] = on_change
+    if on_blur is not None:
+        input_props["on_blur"] = on_blur
+
+    return rx.vstack(
+        rx.text(label, size="2", color="#D0D0D0", weight="medium"),
+        rx.input(**input_props),
+        align="start",
+        spacing="2",
+        width="100%",
+    )
+
+
+def checkout_page() -> rx.Component:
+    return rx.box(
+        rx.cond(
+            AuthState.is_logged_in,
+            rx.grid(
+                rx.vstack(
+                    rx.link(
+                        rx.text("← Voltar para o carrinho", color="#FFB800"),
+                        href="/carrinho",
+                        width="fit-content",
+                    ),
+                    rx.heading("Checkout", size="7", color="#F4F4F4"),
+                    rx.text(
+                        "Finalize seu pedido com segurança.",
+                        color="#B5B5B5",
+                        size="3",
+                    ),
+                    rx.vstack(
+                        rx.text(
+                            "Dados da conta",
+                            size="3",
+                            weight="bold",
+                            color="#F4F4F4",
+                        ),
+                        checkout_field(
+                            "Nome",
+                            AuthState.nome,
+                            "Seu nome",
+                            is_disabled=True,
+                        ),
+                        checkout_field(
+                            "E-mail",
+                            AuthState.email,
+                            "seu@email.com",
+                            field_type="email",
+                            is_disabled=True,
+                        ),
+                        spacing="3",
+                        width="100%",
+                    ),
+                    rx.vstack(
+                        rx.text(
+                            "Endereço de entrega",
+                            size="3",
+                            weight="bold",
+                            color="#F4F4F4",
+                        ),
+                        checkout_field(
+                            "CEP",
+                            CheckoutState.cep,
+                            "00000-000",
+                            on_change=CheckoutState.atualizar_cep,
+                            on_blur=CheckoutState.buscar_cep(
+                                CheckoutState.cep
+                            ),
+                        ),
+                        rx.grid(
+                            checkout_field(
+                                "Rua",
+                                CheckoutState.rua,
+                                "Rua, Avenida...",
+                                on_change=CheckoutState.atualizar_rua,
+                            ),
+                            checkout_field(
+                                "Número",
+                                CheckoutState.numero,
+                                "123",
+                                on_change=CheckoutState.atualizar_numero,
+                            ),
+                            columns=rx.breakpoints(initial="1", md="2"),
+                            gap="3",
+                            width="100%",
+                        ),
+                        checkout_field(
+                            "Complemento",
+                            CheckoutState.complemento,
+                            "Apartamento, bloco, etc.",
+                            on_change=CheckoutState.atualizar_complemento,
+                        ),
+                        rx.grid(
+                            checkout_field(
+                                "Bairro",
+                                CheckoutState.bairro,
+                                "Seu bairro",
+                                on_change=CheckoutState.atualizar_bairro,
+                            ),
+                            checkout_field(
+                                "Cidade",
+                                CheckoutState.cidade,
+                                "Sua cidade",
+                                on_change=CheckoutState.atualizar_cidade,
+                            ),
+                            checkout_field(
+                                "Estado",
+                                CheckoutState.estado,
+                                "SP",
+                                on_change=CheckoutState.atualizar_estado,
+                            ),
+                            columns=rx.breakpoints(initial="1", md="3"),
+                            gap="3",
+                            width="100%",
+                        ),
+                        rx.checkbox(
+                            "Salvar endereço para a próxima compra",
+                            checked=CheckoutState.salvar_endereco,
+                            on_change=CheckoutState.atualizar_salvar_endereco,
+                            color_scheme="yellow",
+                        ),
+                        spacing="4",
+                        width="100%",
+                    ),
+                    rx.vstack(
+                        rx.text(
+                            "Pagamento",
+                            size="3",
+                            weight="bold",
+                            color="#F4F4F4",
+                        ),
+                        rx.radio_group.root(
+                            rx.radio_group.item(
+                                rx.text("PIX - 5% OFF", color="#F4F4F4"),
+                                value="pix",
+                            ),
+                            rx.radio_group.item(
+                                rx.text(
+                                    "Cartão de Crédito",
+                                    color="#F4F4F4",
+                                ),
+                                value="cartao",
+                            ),
+                            value=CheckoutState.metodo_pagamento,
+                            on_change=CheckoutState.selecionar_metodo_pagamento,
+                            color_scheme="amber",
+                            width="100%",
+                        ),
+                        spacing="3",
+                        width="100%",
+                    ),
+                    spacing="6",
+                    width="100%",
+                ),
+                rx.vstack(
+                    rx.box(
+                        rx.vstack(
+                            rx.text(
+                                "Resumo do pedido",
+                                size="5",
+                                weight="bold",
+                                color="#F4F4F4",
+                            ),
+                            rx.hstack(
+                                rx.text("Subtotal", color="#B5B5B5"),
+                                rx.text(
+                                    ProductState.resumo_carrinho["subtotal"],
+                                    color="#F4F4F4",
+                                    weight="bold",
+                                ),
+                                justify="between",
+                                width="100%",
+                            ),
+                            rx.hstack(
+                                rx.text("Frete", color="#B5B5B5"),
+                                rx.text(
+                                    ProductState.resumo_carrinho["frete"],
+                                    color="#F4F4F4",
+                                    weight="bold",
+                                ),
+                                justify="between",
+                                width="100%",
+                            ),
+                            rx.cond(
+                                CheckoutState.metodo_pagamento == "pix",
+                                rx.hstack(
+                                    rx.text(
+                                        "Desconto (5% PIX)",
+                                        color="#10B981",
+                                    ),
+                                    rx.text(
+                                        "- ",
+                                        CheckoutState.valor_desconto_pix_formatado,
+                                        color="#10B981",
+                                        weight="bold",
+                                    ),
+                                    justify="between",
+                                    width="100%",
+                                ),
+                                rx.fragment(),
+                            ),
+                            rx.hstack(
+                                rx.text("Pagamento", color="#B5B5B5"),
+                                rx.text(
+                                    rx.cond(
+                                        CheckoutState.metodo_pagamento == "pix",
+                                        "PIX - 5% OFF",
+                                        "Cartão de Crédito",
+                                    ),
+                                    color="#FFB800",
+                                    weight="bold",
+                                ),
+                                justify="between",
+                                width="100%",
+                            ),
+                            rx.box(
+                                width="100%",
+                                height="1px",
+                                background_color="#2B2B2B",
+                            ),
+                            rx.hstack(
+                                rx.text(
+                                    "Total",
+                                    size="4",
+                                    weight="bold",
+                                    color="#F4F4F4",
+                                ),
+                                rx.text(
+                                    CheckoutState.valor_total_formatado,
+                                    size="4",
+                                    weight="bold",
+                                    color="#FFB800",
+                                ),
+                                justify="between",
+                                width="100%",
+                            ),
+                            spacing="4",
+                            width="100%",
+                        ),
+                        width="100%",
+                        background_color="#101010",
+                        border="1px solid #2B2B2B",
+                        border_radius="16px",
+                        padding="1.5rem",
+                    ),
+                    rx.button(
+                        "Finalizar Pedido",
+                        on_click=CheckoutState.finalizar_pedido,
+                        width="100%",
+                        height="54px",
+                        background_color="#FFB800",
+                        color="#101010",
+                        font_weight="bold",
+                        border_radius="10px",
+                        _hover={"background_color": "#FFC83D"},
+                    ),
+                    width="100%",
+                    spacing="5",
+                    align="stretch",
+                ),
+                columns=rx.breakpoints(initial="1", lg="1.25fr 0.75fr"),
+                gap="6",
+                width="100%",
+                max_width="1200px",
+                margin_x="auto",
+            ),
+            rx.vstack(
+                rx.box(
+                    rx.vstack(
+                        rx.heading(
+                            "Acesso restrito",
+                            size="6",
+                            color="#F4F4F4",
+                        ),
+                        rx.text(
+                            "Faça login para continuar até o checkout.",
+                            color="#D0D0D0",
+                            size="3",
+                        ),
+                        rx.button(
+                            "Entrar",
+                            on_click=AuthState.toggle_modal,
+                            background_color="#FFB800",
+                            color="#101010",
+                            font_weight="bold",
+                            width="100%",
+                        ),
+                        spacing="4",
+                        align="center",
+                        width="100%",
+                    ),
+                    width="100%",
+                    max_width="520px",
+                    background_color="#101010",
+                    border="1px solid #2B2B2B",
+                    border_radius="16px",
+                    padding="2rem",
+                    box_shadow="0 20px 40px rgba(0, 0, 0, 0.4)",
+                ),
+                align="center",
+                justify="center",
+                width="100%",
+                min_height="60vh",
+            ),
+        ),
+        auth_modal(),
+        on_mount=AuthState.check_session,
+        width="100%",
+        min_height="100vh",
+        background_color="#0A0A0A",
+        padding=["1rem", "1.5rem", "2.5rem"],
+        color="#F4F4F4",
+    )
+
+
 app = rx.App()
 app.add_page(index, title="Suplementa+ | E-commerce")
 app.add_page(
     pagina_carrinho,
     route="/carrinho",
     title="Suplementa+ | Carrinho",
+)
+app.add_page(
+    checkout_page,
+    route="/checkout",
+    title="Suplementa+ | Checkout",
 )
