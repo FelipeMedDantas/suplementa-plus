@@ -4,8 +4,7 @@ from typing import Any, TypedDict
 
 import asyncio
 
-import asyncio
-
+import httpx
 import reflex as rx
 import requests
 
@@ -1178,6 +1177,7 @@ class AuthState(ProductState):
     password: str = ""
     confirm_password: str = ""
     nome: str = ""
+    user_id: str = ""
     token: str = rx.LocalStorage("", name="suplementa_plus_auth_token")
     role: str = ""
     auth_error: str = ""
@@ -1312,6 +1312,7 @@ class AuthState(ProductState):
         user = _auth_user(payload)
         role = user.get("role")
         self.token = token.strip()
+        self.user_id = str(user.get("id") or user.get("user_id") or "")
         self.email = str(user.get("email") or email)
         self.nome = str(user.get("nome") or user.get("name") or "")
         self.role = (
@@ -1381,6 +1382,7 @@ class AuthState(ProductState):
         self.password = ""
         self.confirm_password = ""
         self.nome = ""
+        self.user_id = ""
         self.role = ""
         self.auth_error = ""
         self.auth_message = ""
@@ -1393,6 +1395,7 @@ class AuthState(ProductState):
         self.auth_message = ""
         if not self.token.strip():
             self.nome = ""
+            self.user_id = ""
             self.role = ""
             return
 
@@ -1436,6 +1439,7 @@ class AuthState(ProductState):
 
         user = _auth_user(payload)
         role = user.get("role")
+        self.user_id = str(user.get("id") or user.get("user_id") or "")
         self.email = str(user.get("email") or self.email)
         self.nome = str(user.get("nome") or user.get("name") or "")
         self.role = (
@@ -1455,6 +1459,7 @@ class CheckoutState(AuthState):
     estado: str = ""
     salvar_endereco: bool = False
     metodo_pagamento: str = "cartao"
+    enderecos_salvos: list[dict[str, Any]] = []
 
     @rx.var
     def subtotal(self) -> float:
@@ -1532,6 +1537,59 @@ class CheckoutState(AuthState):
         self.metodo_pagamento = value
 
     @rx.event
+    async def carregar_enderecos(self):
+        token = self.token.strip()
+        if not token:
+            self.enderecos_salvos = []
+            return
+
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.get(
+                    "https://x8ki-letl-twmt.n7.xano.io/api:vForgZRM/enderecos",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+                response.raise_for_status()
+            payload = response.json()
+        except httpx.HTTPError as error:
+            self.enderecos_salvos = []
+            print(f"Falha ao carregar endereços salvos: {error}")
+            yield rx.toast.error(
+                "Não foi possível carregar os endereços salvos.",
+                position="top-right",
+            )
+            return
+        except ValueError as error:
+            self.enderecos_salvos = []
+            print(f"Resposta inválida ao carregar endereços salvos: {error}")
+            yield rx.toast.error(
+                "O serviço de endereços retornou uma resposta inválida.",
+                position="top-right",
+            )
+            return
+
+        if not isinstance(payload, list) or not all(
+            isinstance(endereco, dict) for endereco in payload
+        ):
+            self.enderecos_salvos = []
+            yield rx.toast.error(
+                "O serviço de endereços retornou uma lista inválida.",
+                position="top-right",
+            )
+            return
+
+        self.enderecos_salvos = payload
+
+    @rx.event
+    def selecionar_endereco(self, endereco: dict[str, Any]):
+        self.cep = str(endereco.get("cep") or "")
+        self.rua = str(endereco.get("rua") or "")
+        self.numero = str(endereco.get("numero") or "")
+        self.complemento = str(endereco.get("complemento") or "")
+        self.bairro = str(endereco.get("bairro") or "")
+        self.cidade = str(endereco.get("cidade") or "")
+        self.estado = str(endereco.get("estado") or "")
+
     @rx.event
     async def buscar_cep(self, cep_input: str):
         cep_digits = "".join(ch for ch in (cep_input or "") if ch.isdigit())
@@ -1589,6 +1647,94 @@ class CheckoutState(AuthState):
             position="top-right",
         )
 
+    def _validar_endereco(self) -> list[str]:
+        required_fields = {
+            "CEP": self.cep,
+            "rua": self.rua,
+            "número": self.numero,
+            "bairro": self.bairro,
+            "cidade": self.cidade,
+            "estado": self.estado,
+        }
+        return [
+            label for label, value in required_fields.items() if not value.strip()
+        ]
+
+    @rx.event
+    async def salvar_endereco_bd(self):
+        missing_fields = self._validar_endereco()
+        if missing_fields:
+            yield rx.toast.error(
+                "Preencha os campos obrigatórios do endereço: "
+                + ", ".join(missing_fields)
+                + ".",
+                position="top-right",
+            )
+            return
+
+        token = self.token.strip()
+        if not token:
+            yield rx.toast.error(
+                "Sua sessão expirou. Entre novamente para salvar o endereço.",
+                position="top-right",
+            )
+            return
+        if not self.user_id.strip():
+            yield rx.toast.error(
+                "Não foi possível identificar sua conta. Entre novamente.",
+                position="top-right",
+            )
+            return
+
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.post(
+                    "https://x8ki-letl-twmt.n7.xano.io/api:vForgZRM/enderecos",
+                    json={
+                        "user_id": self.user_id,
+                        "cep": self.cep,
+                        "rua": self.rua,
+                        "numero": self.numero,
+                        "complemento": self.complemento,
+                        "bairro": self.bairro,
+                        "cidade": self.cidade,
+                        "estado": self.estado,
+                    },
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+        except httpx.RequestError:
+            yield rx.toast.error(
+                "Não foi possível salvar o endereço. Tente novamente.",
+                position="top-right",
+            )
+            return
+
+        if not response.is_success:
+            yield rx.toast.error(
+                "Falha ao salvar o endereço "
+                f"(HTTP {response.status_code}).",
+                position="top-right",
+            )
+            return
+
+        yield rx.toast.success(
+            "Endereço salvo com sucesso!",
+            position="top-right",
+        )
+
     @rx.event
     def finalizar_pedido(self):
-        yield rx.toast.success("Pedido gerado com sucesso!", position="top-right")
+        missing_fields = self._validar_endereco()
+        if missing_fields:
+            yield rx.toast.error(
+                "Preencha os campos obrigatórios do endereço: "
+                + ", ".join(missing_fields)
+                + ".",
+                position="top-right",
+            )
+            return
+        self.carrinho = []
+        self.variacoes_selecionadas = {}
+        self.mensagem_carrinho = ""
+        self.carrinho_erro = False
+        yield rx.toast.success("Pedido finalizado!", position="top-right")

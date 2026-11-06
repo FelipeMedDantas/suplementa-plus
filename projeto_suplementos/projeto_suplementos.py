@@ -1934,6 +1934,73 @@ def checkout_field(
     )
 
 
+def container_enderecos_salvos() -> rx.Component:
+    return rx.vstack(
+        rx.text(
+            "Endereços salvos",
+            size="3",
+            weight="bold",
+            color="#F4F4F4",
+        ),
+        rx.cond(
+            CheckoutState.enderecos_salvos.length() == 0,
+            rx.text(
+                "Nenhum endereço salvo",
+                size="2",
+                color="#A6A6A6",
+            ),
+            rx.vstack(
+                rx.foreach(
+                    CheckoutState.enderecos_salvos,
+                    lambda endereco: rx.box(
+                        rx.vstack(
+                            rx.text(
+                                endereco["rua"],
+                                ", ",
+                                endereco["numero"],
+                                size="3",
+                                weight="bold",
+                                color="#F4F4F4",
+                            ),
+                            rx.text(
+                                endereco["bairro"],
+                                ", ",
+                                endereco["cidade"],
+                                " - ",
+                                endereco["estado"],
+                                " · CEP ",
+                                endereco["cep"],
+                                size="2",
+                                color="#D0D0D0",
+                            ),
+                            align="start",
+                            spacing="1",
+                            width="100%",
+                        ),
+                        on_click=CheckoutState.selecionar_endereco(endereco),
+                        width="100%",
+                        padding="1rem",
+                        background_color="#1A1A1A",
+                        border="1px solid #333333",
+                        border_radius="10px",
+                        cursor="pointer",
+                        _hover={
+                            "border_color": "#FFB800",
+                            "background_color": "#202020",
+                        },
+                        transition="all 150ms ease",
+                    ),
+                ),
+                spacing="2",
+                width="100%",
+            ),
+        ),
+        align="start",
+        spacing="3",
+        width="100%",
+    )
+
+
 def checkout_page() -> rx.Component:
     return rx.box(
         rx.cond(
@@ -1981,6 +2048,7 @@ def checkout_page() -> rx.Component:
                             weight="bold",
                             color="#F4F4F4",
                         ),
+                        container_enderecos_salvos(),
                         checkout_field(
                             "CEP",
                             CheckoutState.cep,
@@ -2036,11 +2104,15 @@ def checkout_page() -> rx.Component:
                             gap="3",
                             width="100%",
                         ),
-                        rx.checkbox(
-                            "Salvar endereço para a próxima compra",
-                            checked=CheckoutState.salvar_endereco,
-                            on_change=CheckoutState.atualizar_salvar_endereco,
-                            color_scheme="yellow",
+                        rx.button(
+                            "Salvar este Endereço",
+                            on_click=CheckoutState.salvar_endereco_bd,
+                            variant="surface",
+                            color_scheme="amber",
+                            color="#FFB800",
+                            border="1px solid #6B5012",
+                            background_color="#1A1A1A",
+                            _hover={"background_color": "#252015"},
                         ),
                         spacing="4",
                         width="100%",
@@ -2227,7 +2299,6 @@ def checkout_page() -> rx.Component:
             ),
         ),
         auth_modal(),
-        on_mount=AuthState.check_session,
         width="100%",
         min_height="100vh",
         background_color="#0A0A0A",
@@ -2247,4 +2318,5 @@ app.add_page(
     checkout_page,
     route="/checkout",
     title="Suplementa+ | Checkout",
+    on_load=[AuthState.check_session, CheckoutState.carregar_enderecos],
 )
