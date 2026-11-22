@@ -1166,6 +1166,17 @@ def _auth_error_message(response: requests.Response | None) -> str:
     return message.strip() if isinstance(message, str) else ""
 
 
+def _xano_error_message(response: httpx.Response) -> str:
+    try:
+        payload = response.json()
+    except ValueError:
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    message = payload.get("message") or payload.get("error")
+    return message.strip() if isinstance(message, str) else ""
+
+
 def _auth_user(payload: dict[str, Any]) -> dict[str, Any]:
     """Extract the user whether Xano returns it nested or at the top level."""
     user = payload.get("user")
@@ -1738,3 +1749,267 @@ class CheckoutState(AuthState):
         self.mensagem_carrinho = ""
         self.carrinho_erro = False
         yield rx.toast.success("Pedido finalizado!", position="top-right")
+
+
+class AccountState(AuthState):
+    enderecos: list[dict[str, Any]] = []
+    carregando_enderecos: bool = False
+    senha_atual: str = ""
+    nova_senha: str = ""
+    confirmar_nova_senha: str = ""
+    salvando_senha: bool = False
+    modal_excluir_conta_aberto: bool = False
+    excluindo_conta: bool = False
+
+    @rx.event
+    def set_senha_atual(self, valor: str):
+        self.senha_atual = valor
+
+    @rx.event
+    def set_nova_senha(self, valor: str):
+        self.nova_senha = valor
+
+    @rx.event
+    def set_confirmar_nova_senha(self, valor: str):
+        self.confirmar_nova_senha = valor
+
+    @rx.event
+    def set_modal_excluir_conta_aberto(self, aberto: bool):
+        self.modal_excluir_conta_aberto = aberto
+
+    @rx.event
+    async def carregar_enderecos(self):
+        token = self.token.strip()
+        if not token:
+            self.enderecos = []
+            self.show_modal = True
+            self.is_login_view = True
+            self.auth_error = "Faça login para acessar sua conta."
+            yield rx.redirect("/")
+            return
+
+        self.carregando_enderecos = True
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.get(
+                    "https://x8ki-letl-twmt.n7.xano.io/api:vForgZRM/enderecos",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+                response.raise_for_status()
+                payload = response.json()
+        except httpx.HTTPError as error:
+            self.enderecos = []
+            print(f"Falha ao carregar endereços da conta: {error}")
+            yield rx.toast.error(
+                "Não foi possível carregar os endereços.",
+                position="top-right",
+            )
+        except ValueError as error:
+            self.enderecos = []
+            print(f"Resposta inválida ao carregar endereços da conta: {error}")
+            yield rx.toast.error(
+                "O serviço de endereços retornou uma resposta inválida.",
+                position="top-right",
+            )
+        else:
+            if not isinstance(payload, list) or not all(
+                isinstance(endereco, dict)
+                and type(endereco.get("id")) is int
+                for endereco in payload
+            ):
+                self.enderecos = []
+                yield rx.toast.error(
+                    "O serviço de endereços retornou uma lista inválida.",
+                    position="top-right",
+                )
+            else:
+                campos_endereco = (
+                    "rua",
+                    "numero",
+                    "bairro",
+                    "cidade",
+                    "estado",
+                    "cep",
+                )
+                self.enderecos = [
+                    {
+                        **endereco,
+                        **{
+                            campo: str(endereco.get(campo) or "")
+                            for campo in campos_endereco
+                        },
+                    }
+                    for endereco in payload
+                ]
+        finally:
+            self.carregando_enderecos = False
+
+    @rx.event
+    async def deletar_endereco(self, endereco_id: int):
+        token = self.token.strip()
+        if not token:
+            self.show_modal = True
+            self.is_login_view = True
+            self.auth_error = "Faça login para acessar sua conta."
+            yield rx.redirect("/")
+            return
+
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.delete(
+                    "https://x8ki-letl-twmt.n7.xano.io/api:vForgZRM/"
+                    f"enderecos/{endereco_id}",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+                response.raise_for_status()
+        except httpx.HTTPError as error:
+            print(f"Falha ao remover endereço da conta: {error}")
+            yield rx.toast.error(
+                "Não foi possível remover o endereço.",
+                position="top-right",
+            )
+            return
+
+        self.enderecos = [
+            endereco
+            for endereco in self.enderecos
+            if str(endereco.get("id")) != str(endereco_id)
+        ]
+        yield rx.toast.success("Endereço removido!", position="top-right")
+
+    @rx.event
+    async def alterar_senha(self):
+        if (
+            not self.senha_atual.strip()
+            or not self.nova_senha.strip()
+            or not self.confirmar_nova_senha.strip()
+        ):
+            yield rx.toast.error(
+                "Preencha todos os campos de senha.",
+                position="top-right",
+            )
+            return
+        if self.nova_senha != self.confirmar_nova_senha:
+            yield rx.toast.error(
+                "A nova senha e a confirmação não coincidem.",
+                position="top-right",
+            )
+            return
+        if len(self.nova_senha) < 6:
+            yield rx.toast.error(
+                "A nova senha deve ter pelo menos 6 caracteres.",
+                position="top-right",
+            )
+            return
+
+        token = self.token.strip()
+        if not token:
+            yield rx.toast.error(
+                "Sua sessão expirou. Entre novamente para alterar a senha.",
+                position="top-right",
+            )
+            return
+
+        self.salvando_senha = True
+        response: httpx.Response | None = None
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.post(
+                    "https://x8ki-letl-twmt.n7.xano.io/api:vForgZRM/"
+                    "auth/change_password",
+                    json={
+                        "senha_atual": self.senha_atual,
+                        "nova_senha": self.nova_senha,
+                    },
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+        except httpx.RequestError as error:
+            print(f"Falha ao alterar senha no Xano: {error}")
+        finally:
+            self.salvando_senha = False
+
+        if response is None:
+            yield rx.toast.error(
+                "Não foi possível alterar a senha. Tente novamente.",
+                position="top-right",
+            )
+            return
+        if response.status_code != 200:
+            yield rx.toast.error(
+                _xano_error_message(response)
+                or "Não foi possível alterar a senha.",
+                position="top-right",
+            )
+            return
+
+        self.senha_atual = ""
+        self.nova_senha = ""
+        self.confirmar_nova_senha = ""
+        yield rx.toast.success(
+            "Senha alterada com sucesso!",
+            position="top-right",
+        )
+
+    @rx.event
+    def abrir_modal_excluir_conta(self):
+        self.modal_excluir_conta_aberto = True
+
+    @rx.event
+    def fechar_modal_excluir_conta(self):
+        if not self.excluindo_conta:
+            self.modal_excluir_conta_aberto = False
+
+    @rx.event
+    async def excluir_conta(self):
+        token = self.token.strip()
+        if not token:
+            yield rx.toast.error(
+                "Sua sessão expirou. Entre novamente para excluir a conta.",
+                position="top-right",
+            )
+            return
+        if self.excluindo_conta:
+            return
+
+        self.excluindo_conta = True
+        response: httpx.Response | None = None
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.delete(
+                    "https://x8ki-letl-twmt.n7.xano.io/api:vForgZRM/"
+                    "auth/delete_account",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+        except httpx.RequestError as error:
+            print(f"Falha ao excluir conta no Xano: {error}")
+        finally:
+            self.excluindo_conta = False
+
+        if response is None:
+            yield rx.toast.error(
+                "Não foi possível excluir a conta. Tente novamente.",
+                position="top-right",
+            )
+            return
+        if response.status_code != 200:
+            yield rx.toast.error(
+                _xano_error_message(response)
+                or "Não foi possível excluir a conta.",
+                position="top-right",
+            )
+            return
+
+        self.logout()
+        self.enderecos = []
+        self.carregando_enderecos = False
+        self.senha_atual = ""
+        self.nova_senha = ""
+        self.confirmar_nova_senha = ""
+        self.modal_excluir_conta_aberto = False
+        self.carrinho = []
+        self.variacoes_selecionadas = {}
+        self.mensagem_carrinho = ""
+        self.carrinho_erro = False
+        self.checkout_mensagem = ""
+        yield rx.toast.info("Sua conta foi excluída.", position="top-right")
+        yield rx.redirect("/")

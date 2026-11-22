@@ -1,5 +1,5 @@
 import reflex as rx
-from state import AuthState, CheckoutState, ProductState
+from state import AccountState, AuthState, CheckoutState, ProductState
 
 
 def nome_produto(produto: dict) -> rx.Var:
@@ -1072,6 +1072,17 @@ def index() -> rx.Component:
                             aria_label="Abrir carrinho",
                         ),
                         href="/carrinho",
+                    ),
+                    rx.cond(
+                        AuthState.is_logged_in,
+                        rx.link(
+                            "Minha Conta",
+                            href="/conta",
+                            color="#F4F4F4",
+                            font_size="13px",
+                            _hover={"color": "#FFB800"},
+                        ),
+                        rx.fragment(),
                     ),
                     acao_conta(),
                     rx.button(
@@ -2307,6 +2318,380 @@ def checkout_page() -> rx.Component:
     )
 
 
+def cartao_endereco_conta(endereco: dict) -> rx.Component:
+    return rx.hstack(
+        rx.vstack(
+            rx.text(
+                endereco["rua"],
+                ", ",
+                endereco["numero"],
+                size="3",
+                weight="bold",
+                color="#FFB800",
+            ),
+            rx.text(
+                endereco["bairro"],
+                " · ",
+                endereco["cidade"],
+                " - ",
+                endereco["estado"],
+                " · CEP ",
+                endereco["cep"],
+                size="2",
+                color="#B5B5B5",
+            ),
+            align="start",
+            spacing="1",
+            min_width="0",
+            width="100%",
+        ),
+        rx.button(
+            rx.icon("trash-2"),
+            on_click=AccountState.deletar_endereco(endereco["id"]),
+            aria_label="Excluir endereço",
+            variant="ghost",
+            color="#F87171",
+            _hover={"background_color": "#2A1717", "color": "#FCA5A5"},
+            flex_shrink="0",
+        ),
+        align="center",
+        justify="between",
+        spacing="3",
+        width="100%",
+        padding="1rem",
+        background_color="#1A1A1A",
+        border="1px solid #333333",
+        border_radius="12px",
+    )
+
+
+def aba_enderecos_conta() -> rx.Component:
+    return rx.vstack(
+        rx.text(
+            "Endereços salvos",
+            size="3",
+            weight="bold",
+            color="#F4F4F4",
+        ),
+        rx.cond(
+            AccountState.carregando_enderecos,
+            rx.center(
+                rx.text(
+                    "Carregando endereços...",
+                    color="#B5B5B5",
+                    size="2",
+                ),
+                width="100%",
+                padding="2rem",
+            ),
+            rx.cond(
+                AccountState.enderecos.length() == 0,
+                rx.center(
+                    rx.text(
+                        "Nenhum endereço cadastrado",
+                        color="#B5B5B5",
+                        size="2",
+                    ),
+                    width="100%",
+                    padding="2rem",
+                    background_color="#1A1A1A",
+                    border="1px solid #333333",
+                    border_radius="12px",
+                ),
+                rx.vstack(
+                    rx.foreach(
+                        AccountState.enderecos,
+                        cartao_endereco_conta,
+                    ),
+                    spacing="3",
+                    width="100%",
+                ),
+            ),
+        ),
+        align="start",
+        spacing="4",
+        width="100%",
+    )
+
+
+def aba_seguranca_conta() -> rx.Component:
+    return rx.vstack(
+        rx.text(
+            "Dados da conta",
+            size="3",
+            weight="bold",
+            color="#F4F4F4",
+        ),
+        rx.card(
+            rx.vstack(
+                rx.text("Nome", size="1", color="#A6A6A6"),
+                rx.text(AuthState.nome, size="2", color="#F4F4F4"),
+                rx.text("E-mail", size="1", color="#A6A6A6"),
+                rx.text(AuthState.email, size="2", color="#F4F4F4"),
+                align="start",
+                spacing="2",
+                width="100%",
+            ),
+            width="100%",
+            background_color="#1A1A1A",
+            border="1px solid #333333",
+            border_radius="12px",
+        ),
+        rx.text(
+            "Segurança",
+            size="3",
+            weight="bold",
+            color="#F4F4F4",
+        ),
+        rx.grid(
+            rx.card(
+                rx.vstack(
+                    rx.heading("Alterar senha", size="3", color="#F4F4F4"),
+                    checkout_field(
+                        "Senha atual",
+                        AccountState.senha_atual,
+                        "Digite sua senha atual",
+                        on_change=AccountState.set_senha_atual,
+                        field_type="password",
+                    ),
+                    checkout_field(
+                        "Nova senha",
+                        AccountState.nova_senha,
+                        "Mínimo de 6 caracteres",
+                        on_change=AccountState.set_nova_senha,
+                        field_type="password",
+                    ),
+                    checkout_field(
+                        "Confirmar nova senha",
+                        AccountState.confirmar_nova_senha,
+                        "Digite novamente a nova senha",
+                        on_change=AccountState.set_confirmar_nova_senha,
+                        field_type="password",
+                    ),
+                    rx.button(
+                        rx.cond(
+                            AccountState.salvando_senha,
+                            "Salvando...",
+                            "Atualizar Senha",
+                        ),
+                        on_click=AccountState.alterar_senha,
+                        disabled=AccountState.salvando_senha,
+                        background_color="#FFB800",
+                        color="#111111",
+                        _hover={"background_color": "#FFC83D"},
+                        width="100%",
+                    ),
+                    align="start",
+                    spacing="3",
+                ),
+                width="100%",
+                background_color="#1A1A1A",
+                border="1px solid #333333",
+                border_radius="12px",
+            ),
+            rx.card(
+                rx.vstack(
+                    rx.heading(
+                        "Zona de Perigo",
+                        size="3",
+                        color="#FCA5A5",
+                    ),
+                    rx.text(
+                        "A exclusão da sua conta é permanente e não pode ser "
+                        "desfeita. Seus dados de acesso serão removidos.",
+                        size="2",
+                        color="#D0D0D0",
+                    ),
+                    rx.alert_dialog.root(
+                        rx.alert_dialog.trigger(
+                            rx.button(
+                                "Excluir Minha Conta",
+                                on_click=(
+                                    AccountState.abrir_modal_excluir_conta
+                                ),
+                                disabled=AccountState.excluindo_conta,
+                                background_color="#B91C1C",
+                                color="#FFFFFF",
+                                _hover={"background_color": "#991B1B"},
+                            ),
+                        ),
+                        rx.alert_dialog.content(
+                            rx.alert_dialog.title(
+                                "Excluir minha conta?",
+                                color="#F4F4F4",
+                            ),
+                            rx.alert_dialog.description(
+                                "Esta ação é permanente e não pode ser "
+                                "desfeita. Deseja realmente excluir sua "
+                                "conta?",
+                                color="#D0D0D0",
+                            ),
+                            rx.hstack(
+                                rx.alert_dialog.cancel(
+                                    rx.button(
+                                        "Cancelar",
+                                        on_click=(
+                                            AccountState
+                                            .fechar_modal_excluir_conta
+                                        ),
+                                        disabled=AccountState.excluindo_conta,
+                                        variant="soft",
+                                        color_scheme="gray",
+                                    ),
+                                ),
+                                rx.button(
+                                    rx.cond(
+                                        AccountState.excluindo_conta,
+                                        "Excluindo...",
+                                        "Confirmar exclusão",
+                                    ),
+                                    on_click=AccountState.excluir_conta,
+                                    disabled=AccountState.excluindo_conta,
+                                    background_color="#B91C1C",
+                                    color="#FFFFFF",
+                                    _hover={"background_color": "#991B1B"},
+                                ),
+                                justify="end",
+                                spacing="3",
+                                width="100%",
+                                margin_top="1rem",
+                            ),
+                            background_color="#1A1A1A",
+                            border="1px solid #7F1D1D",
+                            border_radius="12px",
+                        ),
+                        open=AccountState.modal_excluir_conta_aberto,
+                        on_open_change=(
+                            AccountState.set_modal_excluir_conta_aberto
+                        ),
+                    ),
+                    align="start",
+                    spacing="3",
+                ),
+                width="100%",
+                background_color="#1A1A1A",
+                border="1px solid #7F1D1D",
+                border_radius="12px",
+            ),
+            columns=rx.breakpoints(initial="1", md="2"),
+            spacing="4",
+            width="100%",
+        ),
+        align="start",
+        spacing="4",
+        width="100%",
+    )
+
+
+def aba_pedidos_conta() -> rx.Component:
+    return rx.center(
+        rx.vstack(
+            rx.icon("package-open", size=36, color="#FFB800"),
+            rx.heading("Meus Pedidos", size="4", color="#F4F4F4"),
+            rx.text(
+                "Você ainda não realizou nenhum pedido.",
+                size="2",
+                color="#B5B5B5",
+                text_align="center",
+            ),
+            rx.link(
+                rx.button(
+                    "Voltar para a página inicial",
+                    background_color="#FFB800",
+                    color="#111111",
+                    _hover={"background_color": "#FFC83D"},
+                ),
+                href="/",
+            ),
+            align="center",
+            spacing="4",
+        ),
+        width="100%",
+        min_height="260px",
+        padding="2rem",
+        background_color="#1A1A1A",
+        border="1px solid #333333",
+        border_radius="12px",
+    )
+
+
+def pagina_conta() -> rx.Component:
+    return rx.box(
+        rx.cond(
+            AuthState.is_logged_in,
+            rx.vstack(
+                rx.hstack(
+                    rx.link(
+                        "← Página inicial",
+                        href="/",
+                        color="#FFB800",
+                        _hover={"color": "#FFC83D"},
+                    ),
+                    acao_conta(),
+                    justify="between",
+                    align="center",
+                    width="100%",
+                ),
+                rx.vstack(
+                    rx.heading(
+                        "Minha Conta",
+                        size="7",
+                        weight="bold",
+                        color="#F4F4F4",
+                    ),
+                    rx.text(
+                        "Gerencie seus dados e endereços salvos.",
+                        size="3",
+                        color="#A6A6A6",
+                    ),
+                    align="start",
+                    spacing="2",
+                    width="100%",
+                ),
+                rx.tabs.root(
+                    rx.tabs.list(
+                        rx.tabs.trigger("Meus Endereços", value="enderecos"),
+                        rx.tabs.trigger("Dados e Segurança", value="seguranca"),
+                        rx.tabs.trigger("Meus Pedidos", value="pedidos"),
+                        background_color="#111111",
+                        color="#D0D0D0",
+                    ),
+                    rx.tabs.content(
+                        aba_enderecos_conta(),
+                        value="enderecos",
+                        padding_top="1.5rem",
+                    ),
+                    rx.tabs.content(
+                        aba_seguranca_conta(),
+                        value="seguranca",
+                        padding_top="1.5rem",
+                    ),
+                    rx.tabs.content(
+                        aba_pedidos_conta(),
+                        value="pedidos",
+                        padding_top="1.5rem",
+                    ),
+                    default_value="enderecos",
+                    width="100%",
+                ),
+                align="start",
+                spacing="6",
+                width="100%",
+                max_width="960px",
+                margin_x="auto",
+                padding_y="2rem",
+                padding_x=["1rem", "1.5rem", "2rem"],
+            ),
+            rx.fragment(),
+        ),
+        auth_modal(),
+        width="100%",
+        min_height="100vh",
+        background_color="#0A0A0A",
+        color="#F4F4F4",
+    )
+
+
 app = rx.App()
 app.add_page(index, title="Suplementa+ | E-commerce")
 app.add_page(
@@ -2319,4 +2704,10 @@ app.add_page(
     route="/checkout",
     title="Suplementa+ | Checkout",
     on_load=[AuthState.check_session, CheckoutState.carregar_enderecos],
+)
+app.add_page(
+    pagina_conta,
+    route="/conta",
+    title="Suplementa+ | Minha Conta",
+    on_load=[AuthState.check_session, AccountState.carregar_enderecos],
 )
