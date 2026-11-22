@@ -2012,6 +2012,119 @@ def container_enderecos_salvos() -> rx.Component:
     )
 
 
+def checkout_modal() -> rx.Component:
+    return rx.cond(
+        CheckoutState.modal_pagamento_aberto,
+        rx.box(
+            rx.center(
+                rx.box(
+                    rx.vstack(
+                        rx.heading(
+                            "Pagamento do Pedido",
+                            size="5",
+                            color="#F4F4F4",
+                            text_align="center",
+                        ),
+                        rx.text(
+                            CheckoutState.valor_cobranca_formatado,
+                            size="4",
+                            weight="bold",
+                            color="#FFB800",
+                        ),
+                        rx.cond(
+                            CheckoutState.pix_qr_code != "",
+                            rx.vstack(
+                                rx.image(
+                                    src=CheckoutState.pix_qr_code,
+                                    alt="QR Code Pix",
+                                    width="220px",
+                                    height="220px",
+                                    object_fit="contain",
+                                    background_color="#FFFFFF",
+                                    border_radius="8px",
+                                    padding="2",
+                                ),
+                                rx.hstack(
+                                    rx.input(
+                                        value=CheckoutState.pix_payload,
+                                        read_only=True,
+                                        aria_label="Código Pix para copiar",
+                                        width="100%",
+                                        color="#F4F4F4",
+                                        background_color="#111111",
+                                        border="1px solid #383838",
+                                        border_radius="8px",
+                                    ),
+                                    rx.button(
+                                        rx.icon("copy", size=18),
+                                        on_click=CheckoutState.copiar_codigo_pix,
+                                        aria_label="Copiar código Pix",
+                                        background_color="#FFB800",
+                                        color="#101010",
+                                        _hover={"background_color": "#FFC83D"},
+                                    ),
+                                    align="center",
+                                    width="100%",
+                                ),
+                                align="center",
+                                spacing="4",
+                                width="100%",
+                            ),
+                            rx.link(
+                                rx.button(
+                                    "Abrir página de pagamento",
+                                    background_color="#FFB800",
+                                    color="#101010",
+                                    font_weight="bold",
+                                    width="100%",
+                                    _hover={"background_color": "#FFC83D"},
+                                ),
+                                href=CheckoutState.invoice_url,
+                                target="_blank",
+                                rel="noopener noreferrer",
+                                width="100%",
+                            ),
+                        ),
+                        rx.button(
+                            "Fechar e ir para Minha Conta",
+                            on_click=CheckoutState.fechar_modal_pagamento,
+                            variant="outline",
+                            color="#FFB800",
+                            border="1px solid #6B5012",
+                            width="100%",
+                            _hover={"background_color": "#252015"},
+                        ),
+                        align="center",
+                        spacing="4",
+                        width="100%",
+                    ),
+                    width="100%",
+                    max_width="480px",
+                    max_height="calc(100vh - 2rem)",
+                    overflow_y="auto",
+                    padding="2rem",
+                    background_color="#101010",
+                    border="1px solid #2B2B2B",
+                    border_radius="16px",
+                    box_shadow="0 20px 60px rgba(0, 0, 0, 0.5)",
+                ),
+                width="100%",
+                height="100%",
+                padding="1rem",
+            ),
+            position="fixed",
+            inset="0",
+            z_index="1100",
+            background_color="rgba(0, 0, 0, 0.72)",
+            backdrop_filter="blur(8px)",
+            role="dialog",
+            aria_modal="true",
+            aria_label="Pagamento do pedido",
+        ),
+        rx.fragment(),
+    )
+
+
 def checkout_page() -> rx.Component:
     return rx.box(
         rx.cond(
@@ -2048,6 +2161,12 @@ def checkout_page() -> rx.Component:
                             "seu@email.com",
                             field_type="email",
                             is_disabled=True,
+                        ),
+                        checkout_field(
+                            "CPF",
+                            CheckoutState.cpf,
+                            "000.000.000-00",
+                            on_change=CheckoutState.atualizar_cpf,
                         ),
                         spacing="3",
                         width="100%",
@@ -2250,8 +2369,13 @@ def checkout_page() -> rx.Component:
                         padding="1.5rem",
                     ),
                     rx.button(
-                        "Finalizar Pedido",
+                        rx.cond(
+                            CheckoutState.processando_pedido,
+                            "Processando...",
+                            "Finalizar Pedido",
+                        ),
                         on_click=CheckoutState.finalizar_pedido,
+                        disabled=CheckoutState.processando_pedido,
                         width="100%",
                         height="54px",
                         background_color="#FFB800",
@@ -2310,6 +2434,7 @@ def checkout_page() -> rx.Component:
             ),
         ),
         auth_modal(),
+        checkout_modal(),
         width="100%",
         min_height="100vh",
         background_color="#0A0A0A",
@@ -2584,34 +2709,182 @@ def aba_seguranca_conta() -> rx.Component:
 
 
 def aba_pedidos_conta() -> rx.Component:
-    return rx.center(
-        rx.vstack(
-            rx.icon("package-open", size=36, color="#FFB800"),
-            rx.heading("Meus Pedidos", size="4", color="#F4F4F4"),
-            rx.text(
-                "Você ainda não realizou nenhum pedido.",
-                size="2",
-                color="#B5B5B5",
-                text_align="center",
-            ),
-            rx.link(
-                rx.button(
-                    "Voltar para a página inicial",
-                    background_color="#FFB800",
-                    color="#111111",
-                    _hover={"background_color": "#FFC83D"},
-                ),
-                href="/",
-            ),
-            align="center",
-            spacing="4",
+    return rx.cond(
+        AccountState.carregando_pedidos,
+        rx.center(
+            rx.spinner(color="#FFB800"),
+            width="100%",
+            min_height="260px",
         ),
-        width="100%",
-        min_height="260px",
-        padding="2rem",
-        background_color="#1A1A1A",
-        border="1px solid #333333",
-        border_radius="12px",
+        rx.cond(
+            AccountState.erro_carregamento_pedidos,
+            rx.center(
+                rx.vstack(
+                    rx.icon("circle-alert", size=36, color="#FFB800"),
+                    rx.heading(
+                        "Não foi possível carregar seus pedidos.",
+                        size="4",
+                        color="#F4F4F4",
+                        text_align="center",
+                    ),
+                    rx.text(
+                        "Tente novamente mais tarde.",
+                        size="2",
+                        color="#B5B5B5",
+                    ),
+                    align="center",
+                    spacing="3",
+                ),
+                width="100%",
+                min_height="260px",
+                padding="2rem",
+                background_color="#1A1A1A",
+                border="1px solid #333333",
+                border_radius="12px",
+            ),
+            rx.cond(
+                AccountState.pedidos.length() > 0,
+                rx.vstack(
+                    rx.foreach(
+                        AccountState.pedidos,
+                        lambda pedido: rx.vstack(
+                            rx.hstack(
+                                rx.heading(
+                                    "#",
+                                    pedido["id_exibicao"],
+                                    size="4",
+                                    color="#F4F4F4",
+                                ),
+                                rx.badge(
+                                    pedido["status_exibicao"],
+                                    background_color="#FFB800",
+                                    color="#111111",
+                                ),
+                                justify="between",
+                                align="center",
+                                width="100%",
+                                flex_wrap="wrap",
+                            ),
+                            rx.text(
+                                pedido["data_exibicao"],
+                                size="2",
+                                color="#A6A6A6",
+                            ),
+                            rx.hstack(
+                                rx.text("Pagamento:", size="2", color="#D0D0D0"),
+                                rx.text(
+                                    pedido["forma_pagamento_exibicao"],
+                                    size="2",
+                                    color="#D0D0D0",
+                                ),
+                                spacing="2",
+                            ),
+                            rx.hstack(
+                                rx.text("Entrega:", size="2", color="#D0D0D0"),
+                                rx.text(
+                                    pedido["endereco_resumo_exibicao"],
+                                    size="2",
+                                    color="#D0D0D0",
+                                ),
+                                spacing="2",
+                            ),
+                            rx.vstack(
+                                rx.text(
+                                    "Itens",
+                                    size="2",
+                                    weight="bold",
+                                    color="#F4F4F4",
+                                ),
+                                rx.text(
+                                    pedido["itens_resumo"],
+                                    size="2",
+                                    color="#D0D0D0",
+                                ),
+                                align="start",
+                                spacing="2",
+                                width="100%",
+                            ),
+                            rx.hstack(
+                                rx.text(
+                                    "Total",
+                                    size="2",
+                                    weight="bold",
+                                    color="#F4F4F4",
+                                ),
+                                rx.text(
+                                    pedido["total_formatado"],
+                                    size="3",
+                                    weight="bold",
+                                    color="#FFB800",
+                                ),
+                                justify="between",
+                                width="100%",
+                                padding_top="2",
+                                border_top="1px solid #333333",
+                            ),
+                            rx.cond(
+                                pedido["pode_pagar"],
+                                rx.link(
+                                    rx.button(
+                                        "Pagar fatura",
+                                        background_color="#FFB800",
+                                        color="#111111",
+                                        font_weight="bold",
+                                        _hover={"background_color": "#FFC83D"},
+                                    ),
+                                    href=pedido["invoice_url"],
+                                    target="_blank",
+                                    rel="noopener noreferrer",
+                                ),
+                                rx.fragment(),
+                            ),
+                            align="start",
+                            spacing="3",
+                            width="100%",
+                            padding="5",
+                            background_color="#1A1A1A",
+                            border="1px solid #333333",
+                            border_radius="12px",
+                        ),
+                    ),
+                    width="100%",
+                    spacing="4",
+                ),
+                rx.center(
+                    rx.vstack(
+                        rx.icon("package-open", size=36, color="#FFB800"),
+                        rx.heading(
+                            "Meus Pedidos",
+                            size="4",
+                            color="#F4F4F4",
+                        ),
+                        rx.text(
+                            "Você ainda não realizou nenhum pedido.",
+                            size="2",
+                            color="#B5B5B5",
+                            text_align="center",
+                        ),
+                        rx.link(
+                            rx.button(
+                                "Voltar para a página inicial",
+                                background_color="#FFB800",
+                                color="#111111",
+                                _hover={"background_color": "#FFC83D"},
+                            ),
+                            href="/",
+                        ),
+                        align="center",
+                        spacing="4",
+                    ),
+                    width="100%",
+                    min_height="260px",
+                    padding="2rem",
+                    background_color="#1A1A1A",
+                    border="1px solid #333333",
+                    border_radius="12px",
+                ),
+            ),
+        ),
     )
 
 
@@ -2709,5 +2982,9 @@ app.add_page(
     pagina_conta,
     route="/conta",
     title="Suplementa+ | Minha Conta",
-    on_load=[AuthState.check_session, AccountState.carregar_enderecos],
+    on_load=[
+        AuthState.check_session,
+        AccountState.carregar_enderecos,
+        AccountState.carregar_pedidos,
+    ],
 )

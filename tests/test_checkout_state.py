@@ -34,8 +34,9 @@ def cep_state(**overrides):
 
 
 class MockAsyncClient:
-    def __init__(self, response):
+    def __init__(self, response, post_responses=None):
         self.response = response
+        self.post_responses = list(post_responses or [])
         self.get_calls = []
         self.post_calls = []
 
@@ -51,6 +52,8 @@ class MockAsyncClient:
 
     async def post(self, url, **kwargs):
         self.post_calls.append((url, kwargs))
+        if self.post_responses:
+            return self.post_responses.pop(0)
         return self.response
 
 
@@ -82,7 +85,30 @@ def checkout_finalization_state(**overrides):
         "bairro": "Bela Vista",
         "cidade": "São Paulo",
         "estado": "SP",
-        "carrinho": [{"id": 7, "quantidade": 2}],
+        "token": "test-token",
+        "cpf": "57125107826",
+        "processando_pedido": False,
+        "pedido_cobranca_id": 0,
+        "pix_qr_code": "",
+        "pix_payload": "",
+        "invoice_url": "",
+        "valor_cobranca_formatado": "",
+        "pix_copiado": False,
+        "modal_pagamento_aberto": False,
+        "metodo_pagamento": "pix",
+        "frete_modalidade": "economico",
+        "subtotal": 51.0,
+        "valor_desconto_pix": 2.55,
+        "valor_total": 66.45,
+        "carrinho": [
+            {
+                "id": 7,
+                "nome": "Creatina",
+                "preco_unitario": "25.50",
+                "quantidade": 2,
+                "variacao": {"nome": "300g"},
+            }
+        ],
         "variacoes_selecionadas": {"7": "0"},
         "mensagem_carrinho": "",
         "carrinho_erro": False,
@@ -160,22 +186,100 @@ class CheckoutStateTests(unittest.TestCase):
         self.assertIn("Desconto (5% PIX)", page)
         self.assertIn("valor_desconto_pix_formatado", page)
 
-    def test_finalization_with_valid_address_clears_cart_without_payment_or_order(self):
+    def test_finalization_registers_order_before_clearing_cart(self):
         state = checkout_finalization_state()
+        order_response = SimpleNamespace(
+            status_code=200,
+            json=lambda: {"id": 42},
+        )
+        charge_response = SimpleNamespace(
+            status_code=200,
+            json=lambda: {
+                "pix_qr_code": "aGVsbG8=",
+                "pix_payload": "000201payload",
+                "invoice_url": "https://example.test/invoice",
+            },
+        )
+        client = MockAsyncClient(None, [order_response, charge_response])
 
-        with (
-            patch("state.httpx.AsyncClient") as async_client,
-            patch("state.requests.post") as requests_post,
-        ):
-            events = list(CheckoutState.finalizar_pedido.fn(state))
+        with patch("state.httpx.AsyncClient", return_value=client):
+            events = asyncio.run(
+                collect_events(CheckoutState.finalizar_pedido.fn(state))
+            )
 
         self.assertEqual(state.carrinho, [])
         self.assertEqual(state.variacoes_selecionadas, {})
         self.assertEqual(state.mensagem_carrinho, "")
         self.assertFalse(state.carrinho_erro)
-        self.assertIn("Pedido finalizado!", repr(events))
-        async_client.assert_not_called()
-        requests_post.assert_not_called()
+        self.assertTrue(state.modal_pagamento_aberto)
+        self.assertEqual(state.pedido_cobranca_id, 42)
+        self.assertEqual(state.pix_payload, "000201payload")
+        self.assertEqual(
+            state.pix_qr_code,
+            "data:image/png;base64,aGVsbG8=",
+        )
+        self.assertEqual(len(client.post_calls), 2)
+        url, request = client.post_calls[0]
+        self.assertEqual(
+            url,
+            "https://x8ki-letl-twmt.n7.xano.io/api:vForgZRM/pedidos",
+        )
+        self.assertEqual(
+            request["headers"],
+            {"Authorization": "Bearer test-token"},
+        )
+        self.assertEqual(request["json"]["forma_pagamento"], "pix")
+        self.assertEqual(request["json"]["subtotal"], 51.0)
+        self.assertEqual(request["json"]["desconto_pix"], 2.55)
+        self.assertEqual(request["json"]["total"], 66.45)
+        self.assertEqual(
+            request["json"]["itens_json"],
+            [
+                {
+                    "id": 7,
+                    "nome": "Creatina",
+                    "variacao": {"nome": "300g"},
+                    "quantidade": 2,
+                    "preco_unitario": "25.50",
+                }
+            ],
+        )
+        charge_url, charge_request = client.post_calls[1]
+        self.assertEqual(
+            charge_url,
+            "https://x8ki-letl-twmt.n7.xano.io/api:vForgZRM/pedidos/cobrar",
+        )
+        self.assertEqual(
+            charge_request["headers"],
+            {"Authorization": "Bearer test-token"},
+        )
+        self.assertEqual(
+            charge_request["json"],
+            {"pedido_id": 42, "cpf": "57125107826"},
+        )
+
+    def test_finalization_error_preserves_cart_and_checkout(self):
+        state = checkout_finalization_state()
+        cart = list(state.carrinho)
+        variations = dict(state.variacoes_selecionadas)
+        order_response = SimpleNamespace(status_code=200, json=lambda: {"id": 42})
+        charge_response = SimpleNamespace(
+            status_code=400,
+            json=lambda: {"message": "Pedido inválido"},
+        )
+        client = MockAsyncClient(None, [order_response, charge_response])
+
+        with patch("state.httpx.AsyncClient", return_value=client):
+            events = asyncio.run(
+                collect_events(CheckoutState.finalizar_pedido.fn(state))
+            )
+
+        self.assertEqual(state.carrinho, cart)
+        self.assertEqual(state.variacoes_selecionadas, variations)
+        self.assertEqual(state.rua, "Avenida Paulista")
+        self.assertIn("Pedido inválido", repr(events))
+        self.assertEqual(len(client.post_calls), 2)
+        self.assertIn("/pedidos/cobrar", client.post_calls[1][0])
 
     def test_finalization_with_missing_address_keeps_cart_and_reports_error(self):
         cart = [{"id": 7, "quantidade": 2}]
@@ -186,7 +290,9 @@ class CheckoutStateTests(unittest.TestCase):
             variacoes_selecionadas=selected_variations,
         )
 
-        events = list(CheckoutState.finalizar_pedido.fn(state))
+        events = asyncio.run(
+            collect_events(CheckoutState.finalizar_pedido.fn(state))
+        )
 
         self.assertEqual(state.carrinho, cart)
         self.assertEqual(state.variacoes_selecionadas, selected_variations)

@@ -1471,6 +1471,15 @@ class CheckoutState(AuthState):
     salvar_endereco: bool = False
     metodo_pagamento: str = "cartao"
     enderecos_salvos: list[dict[str, Any]] = []
+    cpf: str = ""
+    processando_pedido: bool = False
+    modal_pagamento_aberto: bool = False
+    pedido_cobranca_id: int = 0
+    valor_cobranca_formatado: str = ""
+    pix_qr_code: str = ""
+    pix_payload: str = ""
+    invoice_url: str = ""
+    pix_copiado: bool = False
 
     @rx.var
     def subtotal(self) -> float:
@@ -1546,6 +1555,36 @@ class CheckoutState(AuthState):
         if value not in {"pix", "cartao"}:
             raise ValueError("Método de pagamento inválido.")
         self.metodo_pagamento = value
+
+    @rx.event
+    def atualizar_cpf(self, value: str):
+        self.cpf = value
+
+    @rx.event
+    def copiar_codigo_pix(self):
+        if not self.pix_payload:
+            yield rx.toast.error(
+                "O código Pix não está disponível para copiar.",
+                position="top-right",
+            )
+            return
+        yield rx.set_clipboard(self.pix_payload)
+        self.pix_copiado = True
+        yield rx.toast.success(
+            "Código Pix copiado!",
+            position="top-right",
+        )
+
+    @rx.event
+    def fechar_modal_pagamento(self):
+        self.modal_pagamento_aberto = False
+        self.pedido_cobranca_id = 0
+        self.valor_cobranca_formatado = ""
+        self.pix_qr_code = ""
+        self.pix_payload = ""
+        self.invoice_url = ""
+        self.pix_copiado = False
+        yield rx.redirect("/conta")
 
     @rx.event
     async def carregar_enderecos(self):
@@ -1734,7 +1773,17 @@ class CheckoutState(AuthState):
         )
 
     @rx.event
-    def finalizar_pedido(self):
+    async def finalizar_pedido(self):
+        if self.processando_pedido:
+            return
+
+        if not self.carrinho:
+            yield rx.toast.error(
+                "Adicione pelo menos um item antes de finalizar.",
+                position="top-right",
+            )
+            return
+
         missing_fields = self._validar_endereco()
         if missing_fields:
             yield rx.toast.error(
@@ -1744,16 +1793,170 @@ class CheckoutState(AuthState):
                 position="top-right",
             )
             return
-        self.carrinho = []
-        self.variacoes_selecionadas = {}
-        self.mensagem_carrinho = ""
-        self.carrinho_erro = False
-        yield rx.toast.success("Pedido finalizado!", position="top-right")
+
+        cpf_limpo = "".join(ch for ch in self.cpf if ch.isdigit())
+        if len(cpf_limpo) != 11:
+            yield rx.toast.error(
+                "Informe um CPF válido com 11 dígitos.",
+                position="top-right",
+            )
+            return
+
+        token = self.token.strip()
+        if not token:
+            yield rx.toast.error(
+                "Sua sessão expirou. Entre novamente para registrar o pedido.",
+                position="top-right",
+            )
+            return
+
+        endereco_resumo = (
+            f"{self.rua}, {self.numero}"
+            + (f", {self.complemento}" if self.complemento.strip() else "")
+            + f" - {self.bairro}, {self.cidade} - {self.estado}, CEP {self.cep}"
+        )
+        itens_json = [
+            {
+                "id": item.get("id"),
+                "nome": str(item.get("nome") or "Produto"),
+                "variacao": item.get("variacao") or {},
+                "quantidade": _cart_quantity(item),
+                "preco_unitario": str(_cart_price(item)),
+            }
+            for item in self.carrinho
+        ]
+        payload = {
+            "endereco_resumo": endereco_resumo,
+            "itens_json": itens_json,
+            "subtotal": self.subtotal,
+            "desconto_pix": self.valor_desconto_pix,
+            "total": self.valor_total,
+            "forma_pagamento": self.metodo_pagamento,
+        }
+
+        self.processando_pedido = True
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                if self.pedido_cobranca_id <= 0:
+                    response = await client.post(
+                        "https://x8ki-letl-twmt.n7.xano.io/api:vForgZRM/pedidos",
+                        json=payload,
+                        headers={"Authorization": f"Bearer {token}"},
+                    )
+                    if response.status_code != 200:
+                        yield rx.toast.error(
+                            _xano_error_message(response)
+                            or "Não foi possível registrar o pedido.",
+                            position="top-right",
+                        )
+                        return
+                    try:
+                        pedido = response.json()
+                    except ValueError as error:
+                        print(f"Resposta inválida ao criar pedido no Xano: {error}")
+                        yield rx.toast.error(
+                            "O serviço de pedidos retornou uma resposta inválida.",
+                            position="top-right",
+                        )
+                        return
+                    if not isinstance(pedido, dict) or type(pedido.get("id")) is not int:
+                        print("Resposta inválida ao criar pedido no Xano: ID ausente.")
+                        yield rx.toast.error(
+                            "O serviço de pedidos não retornou um identificador válido.",
+                            position="top-right",
+                        )
+                        return
+                    self.pedido_cobranca_id = pedido["id"]
+
+                response = await client.post(
+                    "https://x8ki-letl-twmt.n7.xano.io/api:vForgZRM/pedidos/cobrar",
+                    json={
+                        "pedido_id": self.pedido_cobranca_id,
+                        "cpf": cpf_limpo,
+                    },
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+                if response.status_code != 200:
+                    yield rx.toast.error(
+                        _xano_error_message(response)
+                        or "Não foi possível gerar a cobrança.",
+                        position="top-right",
+                    )
+                    return
+
+                try:
+                    cobranca = response.json()
+                except ValueError as error:
+                    print(f"Resposta inválida ao gerar cobrança no Xano: {error}")
+                    yield rx.toast.error(
+                        "O serviço de pagamentos retornou uma resposta inválida.",
+                        position="top-right",
+                    )
+                    return
+
+                if not isinstance(cobranca, dict):
+                    yield rx.toast.error(
+                        "O serviço de pagamentos retornou uma resposta inválida.",
+                        position="top-right",
+                    )
+                    return
+
+                pix_qr_code = cobranca.get("pix_qr_code") or ""
+                pix_payload = cobranca.get("pix_payload") or ""
+                invoice_url = cobranca.get("invoice_url") or ""
+                if not all(
+                    isinstance(value, str)
+                    for value in (pix_qr_code, pix_payload, invoice_url)
+                ):
+                    yield rx.toast.error(
+                        "O serviço de pagamentos retornou dados inválidos.",
+                        position="top-right",
+                    )
+                    return
+                if not pix_qr_code and not invoice_url:
+                    yield rx.toast.error(
+                        "A cobrança foi criada sem QR Code Pix ou link de pagamento.",
+                        position="top-right",
+                    )
+                    return
+
+                self.pix_qr_code = (
+                    pix_qr_code
+                    if not pix_qr_code or pix_qr_code.startswith("data:image/")
+                    else f"data:image/png;base64,{pix_qr_code}"
+                )
+                self.pix_payload = pix_payload
+                self.invoice_url = invoice_url
+                self.valor_cobranca_formatado = _format_brl(
+                    Decimal(str(self.valor_total))
+                )
+                self.pix_copiado = False
+                self.carrinho = []
+                self.variacoes_selecionadas = {}
+                self.mensagem_carrinho = ""
+                self.carrinho_erro = False
+                self.modal_pagamento_aberto = True
+                yield rx.toast.success(
+                    "Pedido registrado e cobrança gerada!",
+                    position="top-right",
+                )
+        except httpx.RequestError as error:
+            print(f"Falha ao registrar pedido/cobrança no Xano: {error}")
+            yield rx.toast.error(
+                "Não foi possível registrar o pedido ou gerar a cobrança. "
+                "Tente novamente.",
+                position="top-right",
+            )
+        finally:
+            self.processando_pedido = False
 
 
 class AccountState(AuthState):
     enderecos: list[dict[str, Any]] = []
     carregando_enderecos: bool = False
+    pedidos: list[dict[str, Any]] = []
+    carregando_pedidos: bool = False
+    erro_carregamento_pedidos: bool = False
     senha_atual: str = ""
     nova_senha: str = ""
     confirmar_nova_senha: str = ""
@@ -1776,6 +1979,128 @@ class AccountState(AuthState):
     @rx.event
     def set_modal_excluir_conta_aberto(self, aberto: bool):
         self.modal_excluir_conta_aberto = aberto
+
+    @rx.event
+    async def carregar_pedidos(self):
+        token = self.token.strip()
+        if not token:
+            self.pedidos = []
+            self.show_modal = True
+            self.is_login_view = True
+            self.auth_error = "Faça login para acessar sua conta."
+            yield rx.redirect("/")
+            return
+
+        self.carregando_pedidos = True
+        self.erro_carregamento_pedidos = False
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.get(
+                    "https://x8ki-letl-twmt.n7.xano.io/api:vForgZRM/pedidos",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+                response.raise_for_status()
+                payload = response.json()
+        except httpx.HTTPError as error:
+            self.pedidos = []
+            self.erro_carregamento_pedidos = True
+            print(f"Falha ao carregar pedidos da conta: {error}")
+            yield rx.toast.error(
+                "Não foi possível carregar os pedidos.",
+                position="top-right",
+            )
+        except ValueError as error:
+            self.pedidos = []
+            self.erro_carregamento_pedidos = True
+            print(f"Resposta inválida ao carregar pedidos da conta: {error}")
+            yield rx.toast.error(
+                "O serviço de pedidos retornou uma resposta inválida.",
+                position="top-right",
+            )
+        else:
+            if not isinstance(payload, list) or not all(
+                isinstance(pedido, dict) for pedido in payload
+            ):
+                self.pedidos = []
+                self.erro_carregamento_pedidos = True
+                yield rx.toast.error(
+                    "O serviço de pedidos retornou uma lista inválida.",
+                    position="top-right",
+                )
+            else:
+                try:
+                    pedidos_normalizados = []
+                    for pedido in payload:
+                        pedido_id = pedido.get("id", pedido.get("pedido_id"))
+                        if not isinstance(pedido_id, (int, str)) or not str(
+                            pedido_id
+                        ).strip():
+                            raise ValueError("Pedido sem identificador válido.")
+
+                        itens = pedido.get("itens_json") or pedido.get("itens") or []
+                        if not isinstance(itens, list) or not all(
+                            isinstance(item, dict) for item in itens
+                        ):
+                            raise ValueError("Lista de itens inválida.")
+
+                        total = Decimal(str(pedido.get("total", 0)))
+                        if not total.is_finite():
+                            raise ValueError("Total do pedido inválido.")
+
+                        invoice_url = pedido.get("invoice_url") or ""
+                        if not isinstance(invoice_url, str):
+                            raise ValueError("URL da fatura inválida.")
+                        invoice_url = invoice_url.strip()
+                        status = str(
+                            pedido.get("status") or "Aguardando Pagamento"
+                        )
+                        status_pendente = status.strip().casefold() in {
+                            "pendente",
+                            "pending",
+                            "aguardando pagamento",
+                            "aguardando_pagamento",
+                        }
+
+                        pedidos_normalizados.append(
+                            {
+                                **pedido,
+                                "id_exibicao": str(pedido_id),
+                                "data_exibicao": str(
+                                    pedido.get("created_at")
+                                    or pedido.get("data")
+                                    or "Data não informada"
+                                ),
+                                "status_exibicao": status,
+                                "forma_pagamento_exibicao": str(
+                                    pedido.get("forma_pagamento")
+                                    or "Não informada"
+                                ),
+                                "endereco_resumo_exibicao": str(
+                                    pedido.get("endereco_resumo")
+                                    or "Endereço não informado"
+                                ),
+                                "itens_resumo": ", ".join(
+                                    f"{item.get('quantidade', 1)} × "
+                                    f"{str(item.get('nome') or 'Produto')}"
+                                    for item in itens
+                                ),
+                                "total_formatado": _format_brl(total),
+                                "invoice_url": invoice_url,
+                                "pode_pagar": bool(invoice_url) and status_pendente,
+                            }
+                        )
+                except (InvalidOperation, TypeError, ValueError) as error:
+                    self.pedidos = []
+                    self.erro_carregamento_pedidos = True
+                    print(f"Resposta inválida ao carregar pedidos da conta: {error}")
+                    yield rx.toast.error(
+                        "O serviço de pedidos retornou uma lista inválida.",
+                        position="top-right",
+                    )
+                else:
+                    self.pedidos = pedidos_normalizados
+        finally:
+            self.carregando_pedidos = False
 
     @rx.event
     async def carregar_enderecos(self):
