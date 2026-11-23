@@ -30,7 +30,7 @@ O catálogo MUST disponibilizar produtos com nome, marca, preço em reais, estoq
 
 #### Scenario: Abrir detalhes do produto
 - **WHEN** o utilizador seleciona a imagem ou o nome do produto
-- **THEN** o link aponta para `/produto/{id}` para integração com a futura página de detalhes
+- **THEN** o link abre `/produto/{id}` para apresentar os detalhes correspondentes, sem acionar a ação separada de adicionar ao carrinho
 
 ### Requirement: Disponibilidade e preço dos produtos
 O catálogo MUST tratar produtos sem estoque como indisponíveis para inclusão em simulações de compra e preservar precisão decimal nos preços apresentados em moeda local.

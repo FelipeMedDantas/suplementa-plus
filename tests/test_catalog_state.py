@@ -12,6 +12,7 @@ from projeto_suplementos.projeto_suplementos import (
     cabecalho_loja,
     index,
     pagina_catalogo,
+    pagina_carrinho,
     rodape_loja,
 )
 from state import (
@@ -76,6 +77,25 @@ class MockResponse:
 
 
 class CatalogStateTests(unittest.TestCase):
+    def test_cart_page_shows_cart_content_without_category_shelves(self):
+        cart = repr(pagina_carrinho())
+
+        self.assertIn("Meu Carrinho", cart)
+        self.assertIn("Itens da compra", cart)
+        self.assertIn("Cupom de desconto", cart)
+        self.assertIn("Resumo do Pedido", cart)
+        self.assertNotIn("prateleiras_catalogo", cart)
+        self.assertIn("/produto/", cart)
+        self.assertIn("product_key", cart)
+
+    def test_removing_cart_shelves_does_not_change_home_or_catalog(self):
+        home = repr(index())
+        catalog = repr(pagina_catalogo())
+
+        self.assertIn("CATEGORIAS", home)
+        self.assertIn("Suplementos", catalog)
+        self.assertIn("Aplicar filtros", catalog)
+
     def test_catalog_page_is_registered_with_shared_storefront_components(self):
         self.assertIn("produtos", app._unevaluated_pages)
 

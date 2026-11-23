@@ -1,3 +1,4 @@
+import json
 from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_HALF_UP
 from itertools import combinations
 from typing import Any, TypedDict
@@ -94,6 +95,7 @@ class RecommendationCardView(TypedDict, total=False):
 
 class CartItemView(TypedDict):
     cart_index: str
+    product_key: str
     nome: str
     imagem: str
     em_estoque: bool
@@ -560,6 +562,221 @@ def _canonical_product(product: dict[str, Any]) -> dict[str, Any]:
     return canonical
 
 
+def _normalize_detail_restriction_alerts(value: Any) -> str:
+    if isinstance(value, str):
+        value = value.strip()
+        if not value:
+            return ""
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError:
+            return value
+        if parsed is None:
+            return ""
+        value = parsed
+        if isinstance(value, str):
+            return value.strip()
+
+    if not isinstance(value, list):
+        return ""
+
+    alerts: list[str] = []
+    for alert in value:
+        if not isinstance(alert, str):
+            continue
+        normalized = alert.strip()
+        if normalized and normalized not in alerts:
+            alerts.append(normalized)
+    return f"Contém: {' • '.join(alerts)}" if alerts else ""
+
+
+def _normalize_detail_product(product: dict[str, Any]) -> dict[str, Any]:
+    normalized = _canonical_product(product)
+    image_url = product.get("imagem_url") or product.get("imagem") or ""
+    extra_images = product.get("imagens_extras")
+    normalized["imagem_url"] = str(image_url).strip()
+    normalized["imagem"] = normalized["imagem_url"]
+    normalized["imagens_extras"] = (
+        [
+            image.strip()
+            for image in extra_images
+            if isinstance(image, str) and image.strip()
+        ]
+        if isinstance(extra_images, list)
+        else []
+    )
+    normalized["variacoes"] = _variation_options(
+        product.get("variacoes")
+    )
+    normalized["nome"] = product_name(product)
+    normalized["marca"] = str(product.get("marca") or "")
+    normalized["categoria_nome"] = str(
+        product.get("categoria_nome") or product.get("categoria") or ""
+    )
+    normalized["descricao"] = str(product.get("descricao") or "")
+    normalized["alertas_restricao"] = _normalize_detail_restriction_alerts(
+        product.get("alertas_restricao")
+    )
+    return normalized
+
+
+def _detail_images(product: dict[str, Any]) -> list[str]:
+    candidates = [product.get("imagem_url"), *product.get("imagens_extras", [])]
+    images: list[str] = []
+    for candidate in candidates:
+        if not isinstance(candidate, str):
+            continue
+        image = candidate.strip()
+        if image and image not in images:
+            images.append(image)
+    return images
+
+
+def _detail_stock(
+    product: dict[str, Any],
+    variation: dict[str, Any] | None = None,
+) -> int:
+    stock_value = (
+        variation.get("estoque", 0)
+        if variation is not None and "estoque" in variation
+        else product.get("estoque", 0)
+    )
+    try:
+        stock = Decimal(str(stock_value))
+    except (InvalidOperation, ValueError):
+        return 0
+    if not stock.is_finite() or stock <= 0:
+        return 0
+    return int(stock)
+
+
+def _detail_variation(
+    product: dict[str, Any],
+    variation_index: str,
+) -> dict[str, Any] | None:
+    variations = _variation_options(product.get("variacoes"))
+    if not variations:
+        return None
+    if not variation_index.isdigit() or int(variation_index) >= len(variations):
+        raise ValueError("Variação de produto inválida.")
+    return variations[int(variation_index)]
+
+
+def _detail_price(
+    product: dict[str, Any],
+    variation: dict[str, Any] | None = None,
+) -> Decimal:
+    price = (
+        variation["preco"]
+        if variation is not None and "preco" in variation
+        else product.get("preco_base", "")
+    )
+    return _parse_cart_price(price, product, "preço do produto")
+
+
+def _detail_pix_price(
+    product: dict[str, Any],
+    variation: dict[str, Any] | None = None,
+) -> Decimal:
+    return (_detail_price(product, variation) * Decimal("0.95")).quantize(
+        Decimal("0.01"),
+        rounding=ROUND_HALF_UP,
+    )
+
+
+def _detail_shipping_estimates(
+    product: dict[str, Any],
+    variation: dict[str, Any] | None,
+    quantity: int,
+) -> tuple[Decimal, Decimal]:
+    if quantity < 1:
+        raise ValueError("A quantidade do produto é inválida.")
+    subtotal = (
+        _detail_price(product, variation) * quantity
+    ).quantize(Decimal("0.01"))
+    economic = (
+        Decimal("0.00")
+        if subtotal >= Decimal("300.00")
+        else Decimal("18.00")
+    )
+    return economic, Decimal("30.00")
+
+
+def _related_detail_products(
+    products: list[dict[str, Any]],
+    categories: list[dict[str, Any]],
+    current_product: dict[str, Any],
+) -> list[CatalogProductView]:
+    current_id = str(current_product.get("id", ""))
+    current_category_id = _category_id(current_product)
+    current_category_name = _normalize_catalog_text(
+        str(
+            current_product.get("categoria_nome")
+            or _category_name(current_product, categories)
+        )
+    )
+    related: list[CatalogProductView] = []
+    for product in products:
+        if str(product.get("id", "")) == current_id:
+            continue
+        product_category_id = _category_id(product)
+        if current_category_id and product_category_id:
+            same_category = current_category_id == product_category_id
+        else:
+            category_name = _normalize_catalog_text(
+                str(
+                    product.get("categoria_nome")
+                    or _category_name(product, categories)
+                )
+            )
+            same_category = bool(
+                current_category_name
+                and current_category_name != "nao identificada"
+                and category_name
+                and category_name != "nao identificada"
+                and current_category_name == category_name
+            )
+        if not same_category:
+            continue
+        related.append(_catalog_product_view(product, categories))
+        if len(related) == 4:
+            break
+    return related
+
+
+def _default_detail_variation_index(product: dict[str, Any]) -> str:
+    variations = _variation_options(product.get("variacoes"))
+    if not variations:
+        return ""
+    available_index = next(
+        (
+            index
+            for index, variation in enumerate(variations)
+            if _detail_stock(product, variation) > 0
+        ),
+        0,
+    )
+    return str(available_index)
+
+
+async def _consultar_viacep(cep_digits: str) -> tuple[int, Any]:
+    response = await asyncio.to_thread(
+        requests.get,
+        f"https://viacep.com.br/ws/{cep_digits}/json/",
+        timeout=10,
+    )
+    if response.status_code != 200:
+        return response.status_code, None
+    return response.status_code, response.json()
+
+
+def _format_cep(cep_value: str) -> str:
+    digits = "".join(character for character in cep_value if character.isdigit())[
+        :8
+    ]
+    return f"{digits[:5]}-{digits[5:]}" if len(digits) > 5 else digits
+
+
 def _category_id(product: dict[str, Any]) -> str | None:
     category_id = product.get("categoria_id")
     if isinstance(category_id, bool) or not isinstance(category_id, (int, str)):
@@ -675,6 +892,7 @@ def _merge_cart_item(
     new_item: dict[str, Any],
 ) -> list[dict[str, Any]]:
     merged_cart = [dict(item) for item in cart]
+    quantity_to_add = _cart_quantity(new_item)
     existing_index = next(
         (
             index
@@ -687,7 +905,7 @@ def _merge_cart_item(
     if existing_index is None:
         merged_cart.append(new_item)
     else:
-        merged_cart[existing_index]["quantidade"] += 1
+        merged_cart[existing_index]["quantidade"] += quantity_to_add
     return merged_cart
 
 
@@ -1050,6 +1268,7 @@ class ProductState(rx.State):
                 {
                     **item,
                     "cart_index": str(index),
+                    "product_key": str(item.get("id", "")),
                     "tem_variacoes": bool(variations),
                     "opcoes_variacao": [
                         {
@@ -1525,6 +1744,366 @@ class ProductState(rx.State):
             self.mensagem_assistente = (
                 "Não há produtos disponíveis para esse objetivo dentro do orçamento."
             )
+
+
+class ProductDetailState(ProductState):
+    produto_detalhe: dict[str, Any] = {}
+    produto_detalhe_id: str = ""
+    produto_detalhe_status: str = ""
+    produto_detalhe_erro: str = ""
+    produto_detalhe_fallback: bool = False
+    imagem_detalhe_selecionada: str = ""
+    variacao_detalhe_selecionada: str = ""
+    quantidade_detalhe: int = 1
+    cep_produto_detalhe: str = ""
+    cidade_produto_detalhe: str = ""
+    uf_produto_detalhe: str = ""
+    cep_produto_detalhe_status: str = ""
+    cep_produto_detalhe_erro: str = ""
+
+    @rx.var
+    def imagens_produto_detalhe(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "url": image,
+                "selecionada": image == self.imagem_detalhe_selecionada,
+            }
+            for image in _detail_images(self.produto_detalhe)
+        ]
+
+    @rx.var
+    def variacoes_produto_detalhe(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "indice": str(index),
+                "rotulo": _variation_label(variation) or "Variação",
+                "selecionada": (
+                    str(index) == self.variacao_detalhe_selecionada
+                ),
+                "disponivel": _detail_stock(
+                    self.produto_detalhe,
+                    variation,
+                )
+                > 0,
+            }
+            for index, variation in enumerate(
+                _variation_options(self.produto_detalhe.get("variacoes"))
+            )
+        ]
+
+    @rx.var
+    def tem_variacoes_produto_detalhe(self) -> bool:
+        return bool(_variation_options(self.produto_detalhe.get("variacoes")))
+
+    @rx.var
+    def preco_produto_detalhe(self) -> float:
+        if not self.produto_detalhe:
+            return 0.0
+        variation = _detail_variation(
+            self.produto_detalhe,
+            self.variacao_detalhe_selecionada,
+        )
+        return float(_detail_price(self.produto_detalhe, variation))
+
+    @rx.var
+    def preco_pix_produto_detalhe(self) -> float:
+        if not self.produto_detalhe:
+            return 0.0
+        variation = _detail_variation(
+            self.produto_detalhe,
+            self.variacao_detalhe_selecionada,
+        )
+        return float(_detail_pix_price(self.produto_detalhe, variation))
+
+    @rx.var
+    def preco_produto_detalhe_formatado(self) -> str:
+        return _format_brl(Decimal(str(self.preco_produto_detalhe)))
+
+    @rx.var
+    def preco_pix_produto_detalhe_formatado(self) -> str:
+        return _format_brl(Decimal(str(self.preco_pix_produto_detalhe)))
+
+    @rx.var
+    def estoque_produto_detalhe(self) -> int:
+        if not self.produto_detalhe:
+            return 0
+        variation = _detail_variation(
+            self.produto_detalhe,
+            self.variacao_detalhe_selecionada,
+        )
+        return _detail_stock(self.produto_detalhe, variation)
+
+    @rx.var
+    def produto_detalhe_esgotado(self) -> bool:
+        return self.estoque_produto_detalhe <= 0
+
+    @rx.var
+    def produtos_relacionados_detalhe(self) -> list[CatalogProductView]:
+        if not self.produto_detalhe:
+            return []
+        return _related_detail_products(
+            self.produtos,
+            self.categorias,
+            self.produto_detalhe,
+        )
+
+    @rx.var
+    def subtotal_produto_detalhe_formatado(self) -> str:
+        subtotal = (
+            Decimal(str(self.preco_produto_detalhe))
+            * max(self.quantidade_detalhe, 1)
+        )
+        return _format_brl(subtotal)
+
+    @rx.var
+    def frete_economico_produto_detalhe_formatado(self) -> str:
+        if not self.produto_detalhe:
+            return _format_brl(Decimal("18.00"))
+        variation = _detail_variation(
+            self.produto_detalhe,
+            self.variacao_detalhe_selecionada,
+        )
+        economic, _ = _detail_shipping_estimates(
+            self.produto_detalhe,
+            variation,
+            max(self.quantidade_detalhe, 1),
+        )
+        return _format_brl(economic)
+
+    @rx.var
+    def frete_expresso_produto_detalhe_formatado(self) -> str:
+        return _format_brl(Decimal("30.00"))
+
+    def _definir_produto_detalhe(
+        self,
+        product: dict[str, Any],
+        fallback: bool,
+    ):
+        self.produto_detalhe = _normalize_detail_product(product)
+        self.produto_detalhe_fallback = fallback
+        self.variacao_detalhe_selecionada = (
+            _default_detail_variation_index(self.produto_detalhe)
+        )
+        images = _detail_images(self.produto_detalhe)
+        self.imagem_detalhe_selecionada = images[0] if images else ""
+        self.quantidade_detalhe = 1
+        self.produto_detalhe_status = "ready"
+
+    @rx.event
+    def selecionar_imagem_detalhe(self, image_url: str):
+        if image_url not in _detail_images(self.produto_detalhe):
+            raise ValueError("Imagem de produto inválida.")
+        self.imagem_detalhe_selecionada = image_url
+
+    @rx.event
+    def selecionar_variacao_detalhe(self, variation_index: str):
+        _detail_variation(self.produto_detalhe, variation_index)
+        self.variacao_detalhe_selecionada = variation_index
+        self.quantidade_detalhe = 1
+
+    @rx.event
+    def carregar_catalogo_detalhe_se_necessario(self):
+        if not self.produtos:
+            self.carregar_dados()
+
+    @rx.event
+    def ajustar_quantidade_detalhe(self, delta: int):
+        if delta not in (-1, 1):
+            raise ValueError("A alteração de quantidade é inválida.")
+        stock = self.estoque_produto_detalhe
+        if stock <= 0:
+            self.quantidade_detalhe = 1
+            return
+        self.quantidade_detalhe = min(
+            max(self.quantidade_detalhe + delta, 1),
+            stock,
+        )
+
+    @rx.event
+    def adicionar_produto_detalhe(self):
+        if not self.produto_detalhe:
+            raise ValueError("Nenhum produto foi carregado para adicionar.")
+
+        variation = _detail_variation(
+            self.produto_detalhe,
+            self.variacao_detalhe_selecionada,
+        )
+        stock = _detail_stock(self.produto_detalhe, variation)
+        if stock <= 0:
+            self.mensagem_carrinho = "Este produto está esgotado."
+            self.carrinho_erro = True
+            yield rx.toast.error(self.mensagem_carrinho)
+            return
+
+        quantity = min(max(self.quantidade_detalhe, 1), stock)
+        existing_quantity = sum(
+            _cart_quantity(item)
+            for item in self.carrinho
+            if str(item.get("id")) == str(self.produto_detalhe.get("id"))
+            and item.get("variacao", {}) == (variation or {})
+        )
+        if existing_quantity + quantity > stock:
+            self.mensagem_carrinho = (
+                "A quantidade selecionada ultrapassa o estoque disponível."
+            )
+            self.carrinho_erro = True
+            yield rx.toast.error(self.mensagem_carrinho)
+            return
+
+        item = _build_cart_item(
+            self.produto_detalhe,
+            variation,
+            self.variacao_detalhe_selecionada,
+        )
+        item["em_estoque"] = True
+        item["quantidade"] = quantity
+        self.carrinho = _merge_cart_item(self.carrinho, item)
+        self.mensagem_carrinho = f"{item['nome']} adicionado ao carrinho."
+        self.carrinho_erro = False
+        yield rx.toast.success(self.mensagem_carrinho)
+
+    @rx.event
+    def atualizar_cep_produto_detalhe(self, value: str):
+        self.cep_produto_detalhe = _format_cep(value)
+
+    @rx.event
+    async def buscar_cep_produto_detalhe(self):
+        cep_digits = "".join(
+            character
+            for character in self.cep_produto_detalhe
+            if character.isdigit()
+        )
+        self.cep_produto_detalhe = _format_cep(cep_digits)
+        self.cidade_produto_detalhe = ""
+        self.uf_produto_detalhe = ""
+        self.cep_produto_detalhe_erro = ""
+        if len(cep_digits) != 8:
+            self.cep_produto_detalhe_status = "error"
+            self.cep_produto_detalhe_erro = (
+                "Informe um CEP válido com 8 dígitos."
+            )
+            return
+
+        self.cep_produto_detalhe_status = "loading"
+        try:
+            status_code, payload = await _consultar_viacep(cep_digits)
+        except requests.RequestException as error:
+            self.cep_produto_detalhe_status = "error"
+            self.cep_produto_detalhe_erro = (
+                "Não foi possível consultar o CEP. Tente novamente."
+            )
+            print(f"Falha ao consultar CEP do produto: {error}")
+            return
+        except ValueError as error:
+            self.cep_produto_detalhe_status = "error"
+            self.cep_produto_detalhe_erro = (
+                "Resposta inválida do serviço de CEP. Tente novamente."
+            )
+            print(f"Resposta inválida do ViaCEP: {error}")
+            return
+
+        if status_code != 200:
+            self.cep_produto_detalhe_status = "error"
+            self.cep_produto_detalhe_erro = (
+                "Não foi possível consultar o CEP. Tente novamente."
+            )
+            return
+        if not isinstance(payload, dict) or payload.get("erro"):
+            self.cep_produto_detalhe_status = "error"
+            self.cep_produto_detalhe_erro = (
+                "CEP não encontrado. Confira o número e tente novamente."
+            )
+            return
+
+        city = payload.get("localidade")
+        state = payload.get("uf")
+        if not isinstance(city, str) or not city.strip():
+            self.cep_produto_detalhe_status = "error"
+            self.cep_produto_detalhe_erro = (
+                "O ViaCEP não retornou a cidade para este CEP."
+            )
+            return
+        if not isinstance(state, str) or not state.strip():
+            self.cep_produto_detalhe_status = "error"
+            self.cep_produto_detalhe_erro = (
+                "O ViaCEP não retornou o estado para este CEP."
+            )
+            return
+
+        self.cidade_produto_detalhe = city.strip()
+        self.uf_produto_detalhe = state.strip()
+        self.cep_produto_detalhe_status = "ready"
+
+    @rx.event
+    async def carregar_produto(self):
+        route_params = self.router.page.params
+        product_id = str(route_params.get("id", "")).strip()
+        self.produto_detalhe_id = product_id
+        self.produto_detalhe = {}
+        self.produto_detalhe_erro = ""
+        self.produto_detalhe_fallback = False
+        self.produto_detalhe_status = "loading"
+
+        if not product_id.isdigit():
+            self.produto_detalhe_status = "not_found"
+            return
+
+        cached_product = next(
+            (
+                product
+                for product in self.produtos
+                if str(product.get("id", "")) == product_id
+            ),
+            None,
+        )
+        url = (
+            "https://x8ki-letl-twmt.n7.xano.io/api:vForgZRM/produto/"
+            f"{product_id}"
+        )
+
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.get(url)
+            if response.status_code == 404:
+                if cached_product is not None:
+                    self._usar_produto_detalhe_fallback(cached_product)
+                else:
+                    self.produto_detalhe_status = "not_found"
+                return
+
+            response.raise_for_status()
+            payload = response.json()
+            if not isinstance(payload, dict):
+                raise ValueError("A resposta do produto no Xano é inválida.")
+            if str(payload.get("id", "")) != product_id:
+                if cached_product is not None:
+                    self._usar_produto_detalhe_fallback(cached_product)
+                else:
+                    self.produto_detalhe_status = "not_found"
+                return
+
+            self._definir_produto_detalhe(payload, fallback=False)
+        except httpx.HTTPStatusError as error:
+            if cached_product is not None:
+                self._usar_produto_detalhe_fallback(cached_product)
+            else:
+                self.produto_detalhe_status = "error"
+                self.produto_detalhe_erro = (
+                    "Não foi possível carregar este produto no momento."
+                )
+                print(f"Erro HTTP ao carregar produto {product_id}: {error}")
+        except (httpx.RequestError, ValueError) as error:
+            if cached_product is not None:
+                self._usar_produto_detalhe_fallback(cached_product)
+            else:
+                self.produto_detalhe_status = "error"
+                self.produto_detalhe_erro = (
+                    "Não foi possível carregar este produto no momento."
+                )
+                print(f"Erro ao carregar produto {product_id}: {error}")
+
+    def _usar_produto_detalhe_fallback(self, product: dict[str, Any]):
+        self._definir_produto_detalhe(product, fallback=True)
 
 
 XANO_AUTH_BASE_URL = "https://x8ki-letl-twmt.n7.xano.io/api:vForgZRM/auth"
@@ -2030,27 +2609,13 @@ class CheckoutState(AuthState):
             return
 
         try:
-            response = await asyncio.to_thread(
-                requests.get,
-                f"https://viacep.com.br/ws/{cep_digits}/json/",
-                timeout=10,
-            )
+            status_code, payload = await _consultar_viacep(cep_digits)
         except requests.RequestException:
             yield rx.toast.warning(
                 "Não foi possível consultar o CEP. Preencha o endereço manualmente.",
                 position="top-right",
             )
             return
-
-        if response.status_code != 200:
-            yield rx.toast.warning(
-                "Não foi possível localizar este CEP no momento. Tente novamente.",
-                position="top-right",
-            )
-            return
-
-        try:
-            payload = response.json()
         except ValueError:
             yield rx.toast.warning(
                 "Resposta inválida do serviço de CEP. Tente novamente.",
@@ -2058,7 +2623,21 @@ class CheckoutState(AuthState):
             )
             return
 
-        if not isinstance(payload, dict) or payload.get("erro"):
+        if status_code != 200:
+            yield rx.toast.warning(
+                "Não foi possível localizar este CEP no momento. Tente novamente.",
+                position="top-right",
+            )
+            return
+
+        if not isinstance(payload, dict):
+            yield rx.toast.warning(
+                "Resposta inválida do serviço de CEP. Tente novamente.",
+                position="top-right",
+            )
+            return
+
+        if payload.get("erro"):
             yield rx.toast.warning(
                 "CEP não encontrado. Preencha o endereço manualmente.",
                 position="top-right",
