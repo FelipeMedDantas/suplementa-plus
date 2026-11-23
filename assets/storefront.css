@@ -1,0 +1,60 @@
+.benefits-marquee {
+  display: flex;
+  height: 38px;
+  overflow: hidden;
+  align-items: center;
+  background-color: #a66300;
+  color: #ffffff;
+}
+
+.benefits-marquee-track {
+  display: flex;
+  flex-shrink: 0;
+  width: max-content;
+  animation: benefits-marquee 32s linear infinite;
+}
+
+.benefits-marquee-message {
+  white-space: pre;
+}
+
+.home-categories-scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-behavior: smooth;
+  scrollbar-width: none;
+}
+
+.home-categories-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes benefits-marquee {
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .benefits-marquee {
+    height: auto;
+    min-height: 38px;
+    padding: 8px 12px;
+  }
+
+  .benefits-marquee-track {
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: center;
+    animation: none;
+  }
+
+  .benefits-marquee-message:first-child {
+    white-space: normal;
+    text-align: center;
+  }
+
+  .benefits-marquee-message:nth-child(2) {
+    display: none;
+  }
+}

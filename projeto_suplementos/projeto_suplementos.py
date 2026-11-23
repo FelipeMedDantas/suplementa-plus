@@ -12,27 +12,25 @@ def nome_produto(produto: dict) -> rx.Var:
 
 def card_produto(produto: dict) -> rx.Component:
     return rx.card(
-        rx.hstack(
-            rx.image(
-                src=produto["imagem"],
-                alt=nome_produto(produto),
-                height="100px",
-                width="68px",
-                object_fit="contain",
-                border_radius="md",
-                flex_shrink="0",
+        rx.vstack(
+            rx.link(
+                rx.image(
+                    src=produto["imagem"],
+                    alt=nome_produto(produto),
+                    height="190px",
+                    width="100%",
+                    object_fit="contain",
+                    border_radius="md",
+                ),
+                href="/produto/" + produto["product_key"],
+                width="100%",
             ),
             rx.vstack(
-                rx.hstack(
-                    rx.badge(
-                        "DESTAQUE",
-                        background_color="#F2A900",
-                        color="#101010",
-                        size="1",
-                    ),
-                    justify="between",
-                    align="center",
-                    width="100%",
+                rx.badge(
+                    produto["categoria"],
+                    background_color="#292315",
+                    color="#FFB800",
+                    size="1",
                 ),
                 rx.text(
                     produto["marca"],
@@ -40,47 +38,320 @@ def card_produto(produto: dict) -> rx.Component:
                     size="1",
                     weight="medium",
                 ),
+                rx.link(
                 rx.heading(
                     nome_produto(produto),
                     size="3",
                     weight="bold",
                     color="#F4F4F4",
                     line_height="1.2",
+                    min_height="2.4em",
                 ),
-                rx.text(
-                    "R$ ",
-                    produto["preco_base"],
-                    size="4",
-                    weight="bold",
-                    color="#F2A900",
+                    href="/produto/" + produto["product_key"],
+                    _hover={"color": "#FFB800"},
+                ),
+                rx.cond(
+                    produto["preco_invalido"],
+                    rx.text(
+                        produto["preco_original_formatado"],
+                        size="2",
+                        color="#A6A6A6",
+                    ),
+                    rx.vstack(
+                        rx.text(
+                            produto["preco_original_formatado"],
+                            size="1",
+                            color="#A6A6A6",
+                            text_decoration="line-through",
+                        ),
+                        rx.hstack(
+                            rx.text(
+                                produto["preco_pix_formatado"],
+                                size="4",
+                                weight="bold",
+                                color="#FFB800",
+                            ),
+                            rx.badge(
+                                "5% OFF no Pix",
+                                color="#FFB800",
+                                background_color="#292315",
+                                size="1",
+                            ),
+                            align="center",
+                            spacing="2",
+                            flex_wrap="wrap",
+                        ),
+                        align="start",
+                        spacing="1",
+                    ),
                 ),
                 rx.button(
-                    "COMPRAR",
+                    "Adicionar ao Carrinho",
                     on_click=ProductState.adicionar_produto_catalogo(
                         produto["product_key"]
                     ),
-                    background_color="#F2A900",
+                    background_color="#FFB800",
                     color="#101010",
-                    _hover={"background_color": "#FFC23D"},
+                    _hover={"background_color": "#FFD166"},
                     size="2",
                     width="100%",
+                    disabled=produto["preco_invalido"],
                 ),
                 align="start",
                 spacing="2",
                 width="100%",
             ),
-            align="center",
+            align="start",
             spacing="3",
             width="100%",
         ),
         width="100%",
-        min_height="190px",
-        padding="3",
-        background_color="#151515",
-        border="1px solid #292929",
+        min_height="390px",
+        padding="4",
+        background_color="#1A1A1A",
+        border="1px solid #2B2B2B",
         border_radius="12px",
-        _hover={"border_color": "#F2A900", "transform": "translateY(-2px)"},
+        _hover={"border_color": "#FFB800", "transform": "translateY(-3px)"},
         transition="all 180ms ease",
+    )
+
+
+def prateleira_catalogo(prateleira: dict) -> rx.Component:
+    return rx.vstack(
+        rx.hstack(
+            rx.heading(prateleira["nome"], size="5", color="#F4F4F4"),
+            rx.link(
+                "Ver categoria →",
+                href="/produtos",
+                color="#FFB800",
+            ),
+            justify="between",
+            align="center",
+            width="100%",
+        ),
+        rx.grid(
+            rx.foreach(prateleira["produtos"], card_produto),
+            columns=rx.breakpoints(initial="1", md="2", lg="4"),
+            spacing="4",
+            width="100%",
+        ),
+        width="100%",
+        spacing="4",
+        padding_top="7",
+    )
+
+
+def cabecalho_loja() -> rx.Component:
+    navigation_links = [
+        ("Início", "/"),
+        ("Catálogo", "/produtos"),
+        ("Categorias", "/#categorias"),
+    ]
+    return rx.box(
+        rx.vstack(
+            rx.hstack(
+                rx.link(
+                    rx.heading(
+                        "Suplementa+",
+                        size="6",
+                        weight="bold",
+                        color="#F4F4F4",
+                        letter_spacing="-0.06em",
+                    ),
+                    href="/",
+                ),
+                rx.hstack(
+                    *[
+                        rx.link(
+                            label,
+                            href=href,
+                            color="#D0D0D0",
+                            _hover={"color": "#FFB800"},
+                        )
+                        for label, href in navigation_links
+                    ],
+                    spacing="5",
+                    display=rx.breakpoints(initial="none", lg="flex"),
+                ),
+                rx.hstack(
+                    rx.input(
+                        value=ProductState.busca_catalogo,
+                        on_change=ProductState.atualizar_busca_catalogo,
+                        placeholder="Buscar suplementos...",
+                        aria_label="Buscar produtos",
+                        size="2",
+                        background_color="#1A1A1A",
+                        border="1px solid #2B2B2B",
+                        color="#F4F4F4",
+                        border_radius="full",
+                        width=rx.breakpoints(initial="130px", sm="190px", md="230px"),
+                    ),
+                    rx.link(
+                        rx.button(
+                            rx.icon("search"),
+                            aria_label="Ver resultados da busca",
+                            variant="ghost",
+                            color="#FFB800",
+                        ),
+                        href="/produtos",
+                    ),
+                    align="center",
+                    spacing="1",
+                ),
+                rx.link(
+                    rx.hstack(
+                        rx.icon("shopping-cart", color="#FFB800"),
+                        rx.text("Carrinho", color="#F4F4F4", size="2"),
+                        rx.badge(
+                            ProductState.quantidade_carrinho,
+                            color="#101010",
+                            background_color="#FFB800",
+                        ),
+                        align="center",
+                        spacing="2",
+                    ),
+                    href="/carrinho",
+                    aria_label="Abrir carrinho",
+                ),
+                rx.button(
+                    rx.cond(
+                        ProductState.assistente_aberto,
+                        "Fechar assistente",
+                        "Assistente",
+                    ),
+                    on_click=ProductState.alternar_assistente,
+                    variant="outline",
+                    background_color="#FFB800",
+                    color="#101010",
+                    border_color="#FFB800",
+                    font_weight="medium",
+                    _hover={
+                        "background_color": "#FFD166",
+                        "border_color": "#FFD166",
+                    },
+                    display=rx.breakpoints(initial="none", md="flex"),
+                ),
+                acao_conta(),
+                rx.button(
+                    rx.icon("menu"),
+                    on_click=ProductState.alternar_menu_catalogo,
+                    aria_label="Abrir menu de navegação",
+                    variant="ghost",
+                    color="#FFB800",
+                    display=rx.breakpoints(initial="flex", lg="none"),
+                ),
+                justify="between",
+                align="center",
+                width="100%",
+                padding_y="1.25rem",
+                padding_x=["1.5rem", "3vw"],
+                flex_wrap="wrap",
+                spacing="3",
+            ),
+            rx.cond(
+                ProductState.menu_catalogo_aberto,
+                rx.hstack(
+                    *[
+                        rx.link(
+                            label,
+                            href=href,
+                            color="#F4F4F4",
+                            _hover={"color": "#FFB800"},
+                        )
+                        for label, href in navigation_links
+                    ],
+                    display=rx.breakpoints(initial="flex", lg="none"),
+                    width="100%",
+                    padding_x=["1.5rem", "3vw"],
+                    padding_bottom="3",
+                    spacing="5",
+                ),
+                rx.fragment(),
+            ),
+            width="100%",
+            spacing="0",
+        ),
+        background_color="#080808",
+        border_bottom="1px solid #242424",
+        width="100%",
+    )
+
+
+def faixa_beneficios() -> rx.Component:
+    mensagem = (
+        "DESCONTO ESPECIAL NO PIX  •  ENVIO RÁPIDO PARA TODO O BRASIL"
+        "  •  SUPLEMENTOS 100% ORIGINAIS  •  COMPRA SEGURA  •  "
+    )
+    return rx.box(
+        rx.hstack(
+            rx.text(
+                mensagem,
+                class_name="benefits-marquee-message",
+                color="#FFFFFF",
+                font_size="12px",
+                font_weight="bold",
+                letter_spacing="0.08em",
+                flex_shrink="0",
+            ),
+            rx.text(
+                mensagem,
+                class_name="benefits-marquee-message",
+                color="#FFFFFF",
+                font_size="12px",
+                font_weight="bold",
+                letter_spacing="0.08em",
+                flex_shrink="0",
+                aria_hidden="true",
+            ),
+            class_name="benefits-marquee-track",
+            align="center",
+            spacing="0",
+        ),
+        class_name="benefits-marquee",
+        role="region",
+        aria_label="Benefícios da Suplementa+",
+        width="100%",
+    )
+
+
+def rodape_loja() -> rx.Component:
+    return rx.grid(
+        rx.vstack(
+            rx.heading("Suplementa+", size="5", color="#F4F4F4"),
+            rx.text(
+                "Suplementação de qualidade para acompanhar sua rotina.",
+                size="2",
+                color="#A6A6A6",
+            ),
+            align="start",
+            spacing="2",
+        ),
+        rx.vstack(
+            rx.heading("Links rápidos", size="3", color="#F4F4F4"),
+            rx.link("Início", href="/", color="#BDBDBD"),
+            rx.link("Catálogo", href="/produtos", color="#BDBDBD"),
+            rx.link("Minha Conta", href="/conta", color="#BDBDBD"),
+            align="start",
+            spacing="2",
+        ),
+        rx.vstack(
+            rx.heading("Pagamento e segurança", size="3", color="#F4F4F4"),
+            rx.text("Pix • Boleto • Cartão", size="2", color="#BDBDBD"),
+            rx.hstack(
+                rx.icon("shield-check", color="#FFB800"),
+                rx.text("Compra segura", size="2", color="#BDBDBD"),
+                align="center",
+                spacing="2",
+            ),
+            align="start",
+            spacing="2",
+        ),
+        columns=rx.breakpoints(initial="1", md="3"),
+        spacing="6",
+        width="100%",
+        padding_y="8",
+        padding_x=["1.5rem", "2rem"],
+        border_top="1px solid #2B2B2B",
     )
 
 
@@ -91,7 +362,7 @@ def acao_conta() -> rx.Component:
             rx.menu.trigger(
                 rx.button(
                     rx.icon("user"),
-                    rx.cond(AuthState.nome != "", AuthState.nome, "Minha conta"),
+                    rx.cond(AuthState.nome != "", AuthState.nome, AuthState.email),
                     variant="ghost",
                     color="#F4F4F4",
                     background_color="transparent",
@@ -101,9 +372,15 @@ def acao_conta() -> rx.Component:
             ),
             rx.menu.content(
                 rx.menu.item(
+                    "Minha conta",
+                    on_select=rx.redirect("/conta"),
+                    color="#F4F4F4",
+                    _hover={"background_color": "#292929"},
+                ),
+                rx.menu.item(
                     rx.hstack(
                         rx.icon("log-out"),
-                        rx.text("Sair"),
+                        rx.text("Sair da conta"),
                         align="center",
                         spacing="2",
                     ),
@@ -120,7 +397,7 @@ def acao_conta() -> rx.Component:
         ),
         rx.button(
             rx.icon("user"),
-            " Entrar",
+            "Fazer login",
             on_click=AuthState.toggle_modal,
             variant="ghost",
             color="#F4F4F4",
@@ -959,160 +1236,7 @@ def painel_assistente() -> rx.Component:
 
 def index() -> rx.Component:
     return rx.box(
-        rx.vstack(
-            rx.hstack(
-                rx.hstack(
-                    rx.text("🚚", color="#F2A900"),
-                    rx.vstack(
-                        rx.text("Frete Grátis", size="1", weight="bold"),
-                        rx.text(
-                            "Em compras acima de R$ 199",
-                            size="1",
-                            color="#A6A6A6",
-                        ),
-                        spacing="0",
-                    ),
-                    align="center",
-                    spacing="2",
-                ),
-                rx.hstack(
-                    rx.text("♢", color="#F2A900"),
-                    rx.vstack(
-                        rx.text("Compra Segura", size="1", weight="bold"),
-                        rx.text("Seus dados protegidos", size="1", color="#A6A6A6"),
-                        spacing="0",
-                    ),
-                    align="center",
-                    spacing="2",
-                ),
-                rx.hstack(
-                    rx.text("▣", color="#F2A900"),
-                    rx.vstack(
-                        rx.text("Até 12x Sem Juros", size="1", weight="bold"),
-                        rx.text("No cartão de crédito", size="1", color="#A6A6A6"),
-                        spacing="0",
-                    ),
-                    align="center",
-                    spacing="2",
-                ),
-                rx.hstack(
-                    rx.text("☏", color="#F2A900"),
-                    rx.vstack(
-                        rx.text(
-                            "Atendimento Especializado",
-                            size="1",
-                            weight="bold",
-                        ),
-                        rx.text("Tire suas dúvidas", size="1", color="#A6A6A6"),
-                        spacing="0",
-                    ),
-                    align="center",
-                    spacing="2",
-                ),
-                justify="between",
-                align="center",
-                width="100%",
-                max_width="1440px",
-                margin_x="auto",
-                padding_y="2",
-                padding_x=["1rem", "2rem", "4rem"],
-            ),
-            background_color="#101010",
-            border_bottom="1px solid #272727",
-            width="100%",
-            padding_x=["1rem", "2rem", "4rem"],
-        ),
-        rx.box(
-            rx.hstack(
-                rx.link(
-                    rx.vstack(
-                        rx.heading(
-                            "Suplementa+",
-                            size="6",
-                            weight="bold",
-                            color="#F4F4F4",
-                            letter_spacing="-0.06em",
-                        ),
-                        rx.text(
-                            "MAIS SAÚDE. MAIS RESULTADOS",
-                            size="1",
-                            color="#A6A6A6",
-                            letter_spacing="0.12em",
-                        ),
-                        spacing="0",
-                        align="start",
-                    ),
-                    href="/",
-                ),
-                rx.hstack(
-                    rx.link("Início", href="#inicio", color="#F2A900"),
-                    rx.link("Categorias", href="#categorias", color="#F4F4F4"),
-                    rx.link("Ofertas", href="#destaques", color="#F4F4F4"),
-                    rx.link("Blog", href="#destaques", color="#F4F4F4"),
-                    rx.link("Contato", href="#beneficios", color="#F4F4F4"),
-                    spacing="5",
-                    display=rx.breakpoints(initial="none", lg="flex"),
-                ),
-                rx.hstack(
-                    rx.input(
-                        placeholder="⌕  O que você está procurando?",
-                        size="2",
-                        background_color="#1A1A1A",
-                        border="1px solid #292929",
-                        color="#F4F4F4",
-                        border_radius="full",
-                        width=rx.breakpoints(initial="150px", md="220px"),
-                    ),
-                    rx.link(
-                        rx.button(
-                            "🛒 ",
-                            ProductState.quantidade_carrinho,
-                            variant="ghost",
-                            color="#F2A900",
-                            aria_label="Abrir carrinho",
-                        ),
-                        href="/carrinho",
-                    ),
-                    rx.cond(
-                        AuthState.is_logged_in,
-                        rx.link(
-                            "Minha Conta",
-                            href="/conta",
-                            color="#F4F4F4",
-                            font_size="13px",
-                            _hover={"color": "#FFB800"},
-                        ),
-                        rx.fragment(),
-                    ),
-                    acao_conta(),
-                    rx.button(
-                        rx.cond(
-                            ProductState.assistente_aberto,
-                            "Fechar assistente",
-                            "Assistente",
-                        ),
-                        on_click=ProductState.alternar_assistente,
-                        variant="outline",
-                        color="#F2A900",
-                        border_color="#F2A900",
-                        display=rx.breakpoints(initial="none", md="flex"),
-                    ),
-                    align="center",
-                    spacing="2",
-                ),
-                justify="between",
-                align="center",
-                width="100%",
-                max_width="1440px",
-                margin_x="auto",
-                padding_y="3",
-                padding_x=["1rem", "2rem", "4rem"],
-            ),
-            background_color="#080808",
-            border_bottom="1px solid #242424",
-            width="100%",
-            padding_x=["1rem", "2rem", "4rem"],
-        ),
+        cabecalho_loja(),
         rx.box(
             rx.grid(
                 rx.vstack(
@@ -1143,6 +1267,12 @@ def index() -> rx.Component:
                         color="#D0D0D0",
                         max_width="460px",
                     ),
+                    rx.badge(
+                        "5% de desconto no Pix",
+                        color="#FFB800",
+                        background_color="#292315",
+                        size="2",
+                    ),
                     rx.link(
                         rx.button(
                             "COMPRAR AGORA  →",
@@ -1153,7 +1283,7 @@ def index() -> rx.Component:
                             padding_x="7",
                             _hover={"background_color": "#FFC23D"},
                         ),
-                        href="#destaques",
+                        href="/produtos",
                     ),
                     rx.hstack(
                         rx.text("♢ PRODUTOS ORIGINAIS", size="1", color="#F4F4F4"),
@@ -1193,9 +1323,7 @@ def index() -> rx.Component:
                 width="100%",
             ),
             id="inicio",
-            max_width="1440px",
-            margin_x="auto",
-            padding_x=["1rem", "2rem", "4rem"],
+            padding_x=["1.5rem", "2rem"],
             background_image=(
                 "radial-gradient(ellipse at 78% 48%, "
                 "rgba(242,169,0,0.12), transparent 42%), "
@@ -1206,6 +1334,7 @@ def index() -> rx.Component:
         ),
         rx.box(
             rx.vstack(
+                faixa_beneficios(),
                 rx.cond(
                     ProductState.checkout_mensagem != "",
                     rx.callout(
@@ -1240,45 +1369,99 @@ def index() -> rx.Component:
                             align="start",
                         ),
                         rx.link(
-                            rx.text("Ver todas  →", size="2", color="#F2A900"),
-                            href="#categorias",
+                            rx.text("Ver todas  →", size="2", color="#FFB800"),
+                            href="/produtos",
                         ),
                         justify="between",
                         align="end",
                         width="100%",
                     ),
-                    rx.grid(
-                        rx.foreach(
-                            ProductState.categorias,
-                            lambda cat: rx.vstack(
-                                rx.text("✦", size="6", color="#F2A900"),
-                                rx.text(
-                                    cat["nome"],
-                                    size="1",
-                                    weight="bold",
-                                    color="#F4F4F4",
-                                    text_align="center",
-                                ),
-                                justify="center",
-                                align="center",
-                                spacing="2",
-                                width="100%",
-                                min_height="76px",
-                                padding="3",
-                                border="1px solid #292929",
-                                border_radius="10px",
-                                background_color="#101010",
-                                _hover={"border_color": "#F2A900"},
+                    rx.hstack(
+                        rx.button(
+                            rx.icon("chevron-left", size=18),
+                            on_click=rx.call_script(
+                                "document.getElementById('home-categories-list')"
+                                "?.scrollBy({left: -280, behavior: 'smooth'});"
                             ),
+                            aria_label="Ver categorias anteriores",
+                            variant="outline",
+                            color="#FFB800",
+                            border_color="#333333",
+                            background_color="#101010",
+                            width="36px",
+                            height="36px",
+                            min_width="36px",
+                            padding="0",
+                        ),
+                        rx.box(
+                            rx.hstack(
+                                rx.foreach(
+                                    ProductState.categorias_catalogo_visualizacao,
+                                    lambda cat: rx.button(
+                                        rx.vstack(
+                                            rx.icon(
+                                                "dumbbell",
+                                                size=20,
+                                                color="#FFB800",
+                                            ),
+                                            rx.text(
+                                                cat["nome"],
+                                                size="1",
+                                                weight="bold",
+                                                color="#F4F4F4",
+                                                text_align="center",
+                                                white_space="normal",
+                                                line_height="1.2",
+                                                max_width="100%",
+                                            ),
+                                            justify="center",
+                                            align="center",
+                                            spacing="2",
+                                        ),
+                                        on_click=ProductState.abrir_categoria_catalogo(
+                                            cat["categoria_key"]
+                                        ),
+                                        width="112px",
+                                        min_width="112px",
+                                        height="112px",
+                                        aspect_ratio="1 / 1",
+                                        padding="2",
+                                        border="1px solid #292929",
+                                        border_radius="10px",
+                                        background_color="#101010",
+                                        _hover={"border_color": "#FFB800"},
+                                    ),
+                                ),
+                                id="home-categories-track",
+                                width="max-content",
+                                flex_wrap="nowrap",
+                                spacing="2",
+                            ),
+                            id="home-categories-list",
+                            class_name="home-categories-scroll",
+                            min_width="0",
+                            width="100%",
+                        ),
+                        rx.button(
+                            rx.icon("chevron-right", size=18),
+                            on_click=rx.call_script(
+                                "document.getElementById('home-categories-list')"
+                                "?.scrollBy({left: 280, behavior: 'smooth'});"
+                            ),
+                            aria_label="Ver próximas categorias",
+                            variant="outline",
+                            color="#FFB800",
+                            border_color="#333333",
+                            background_color="#101010",
+                            width="36px",
+                            height="36px",
+                            min_width="36px",
+                            padding="0",
                         ),
                         id="categorias",
-                        columns=rx.breakpoints(
-                            initial="2",
-                            sm="3",
-                            lg="7",
-                        ),
-                        spacing="3",
                         width="100%",
+                        align="center",
+                        spacing="2",
                     ),
                     width="100%",
                     spacing="3",
@@ -1303,8 +1486,8 @@ def index() -> rx.Component:
                             align="start",
                         ),
                         rx.link(
-                            rx.text("Ver todos  →", size="2", color="#F2A900"),
-                            href="#destaques",
+                            rx.text("Ver todos  →", size="2", color="#FFB800"),
+                            href="/produtos",
                         ),
                         justify="between",
                         align="end",
@@ -1319,7 +1502,7 @@ def index() -> rx.Component:
                             ),
                             columns=rx.breakpoints(
                                 initial="1",
-                                sm="2",
+                                md="2",
                                 lg="4",
                             ),
                             spacing="3",
@@ -1389,13 +1572,12 @@ def index() -> rx.Component:
                         "rgba(242,169,0,0.14), #111111 48%, #090909)"
                     ),
                 ),
+                rodape_loja(),
                 auth_modal(),
                 spacing="5",
                 width="100%",
-                max_width="1440px",
-                padding_x=["1rem", "2rem", "4rem"],
+                padding_x=["1.5rem", "2rem"],
                 padding_bottom="8",
-                margin_x="auto",
                 color="#F4F4F4",
             ),
             width="100%",
@@ -1409,6 +1591,428 @@ def index() -> rx.Component:
         background_color="#090909",
         font_family="Arial, Helvetica, sans-serif",
         color="#F4F4F4",
+    )
+
+
+def pagina_catalogo() -> rx.Component:
+    return rx.box(
+        cabecalho_loja(),
+        rx.vstack(
+            rx.hstack(
+                rx.box(
+                    width="4px",
+                    height="54px",
+                    background_color="#FFB800",
+                    border_radius="full",
+                    flex_shrink="0",
+                ),
+                rx.vstack(
+                    rx.heading(
+                        "Catálogo de Suplementos",
+                        size=rx.breakpoints(initial="6", md="8"),
+                        color="#F4F4F4",
+                    ),
+                    rx.text(
+                        "Encontre os produtos certos para acompanhar seus objetivos.",
+                        size="3",
+                        color="#A6A6A6",
+                    ),
+                    align="start",
+                    spacing="2",
+                ),
+                align="center",
+                spacing="4",
+                width="100%",
+                padding_top="8",
+            ),
+            rx.flex(
+                rx.vstack(
+                    rx.hstack(
+                        rx.hstack(
+                            rx.icon("list-filter", size=18, color="#FFB800"),
+                            rx.heading("Filtros", size="4", color="#F4F4F4"),
+                            align="center",
+                            spacing="2",
+                        ),
+                        rx.button(
+                            "Limpar tudo",
+                            on_click=ProductState.limpar_filtros_catalogo,
+                            variant="ghost",
+                            color="#FFB800",
+                            padding_x="2",
+                            _hover={"color": "#FFD166"},
+                        ),
+                        justify="between",
+                        align="center",
+                        width="100%",
+                    ),
+                    rx.vstack(
+                        rx.text("Categoria", size="2", color="#D0D0D0"),
+                        rx.select.root(
+                            rx.select.trigger(
+                                placeholder="Todas as categorias",
+                                color="#F4F4F4",
+                                background_color="#141414",
+                                border="1px solid #333333",
+                                width="100%",
+                            ),
+                            rx.select.content(
+                                rx.select.group(
+                                    rx.select.item(
+                                        "Todas as categorias",
+                                        value="Todas",
+                                    ),
+                                    rx.foreach(
+                                        ProductState.categorias_catalogo_visualizacao,
+                                        lambda category: rx.select.item(
+                                            category["nome"],
+                                            value=category["categoria_key"],
+                                        ),
+                                    ),
+                                ),
+                                background_color="#1A1A1A",
+                                color="#F4F4F4",
+                            ),
+                            value=ProductState.categoria_catalogo_pendente,
+                            on_change=ProductState.selecionar_categoria_catalogo,
+                            width="100%",
+                        ),
+                        align="start",
+                        spacing="2",
+                        width="100%",
+                    ),
+                    rx.vstack(
+                        rx.text("Faixa de preço", size="2", color="#D0D0D0"),
+                        rx.hstack(
+                            rx.input(
+                                value=ProductState.preco_minimo_catalogo_pendente,
+                                on_change=ProductState.atualizar_preco_minimo_catalogo,
+                                placeholder="R$ 0,00",
+                                type="number",
+                                min="0",
+                                step="0.01",
+                                aria_label="Preço mínimo",
+                                background_color="#141414",
+                                border="1px solid #333333",
+                                color="#F4F4F4",
+                                flex="1",
+                                min_width="0",
+                            ),
+                            rx.text("Até", size="1", color="#A6A6A6"),
+                            rx.input(
+                                value=ProductState.preco_maximo_catalogo_pendente,
+                                on_change=ProductState.atualizar_preco_maximo_catalogo,
+                                placeholder="Sem limite",
+                                type="number",
+                                min="0",
+                                step="0.01",
+                                aria_label="Preço máximo",
+                                background_color="#141414",
+                                border="1px solid #333333",
+                                color="#F4F4F4",
+                                flex="1",
+                                min_width="0",
+                            ),
+                            align="center",
+                            spacing="2",
+                            width="100%",
+                            min_width="0",
+                        ),
+                        rx.slider(
+                            value=ProductState.intervalo_preco_catalogo_slider,
+                            on_change=ProductState.atualizar_intervalo_preco_catalogo_slider,
+                            min=0,
+                            max=ProductState.preco_maximo_catalogo_slider,
+                            step=1,
+                            color_scheme="amber",
+                            width="100%",
+                            aria_label="Selecionar faixa de preço",
+                        ),
+                        align="start",
+                        spacing="3",
+                        width="100%",
+                    ),
+                    rx.cond(
+                        ProductState.erro_filtros_catalogo != "",
+                        rx.text(
+                            ProductState.erro_filtros_catalogo,
+                            size="2",
+                            color="#F87171",
+                            role="alert",
+                        ),
+                        rx.fragment(),
+                    ),
+                    rx.button(
+                        rx.icon("list-filter", size=16),
+                        "Aplicar filtros",
+                        on_click=ProductState.aplicar_filtros_catalogo,
+                        disabled=ProductState.erro_filtros_catalogo != "",
+                        background_color="#FFB800",
+                        color="#101010",
+                        font_weight="bold",
+                        width="100%",
+                        _hover={"background_color": "#FFD166"},
+                    ),
+                    align="start",
+                    spacing="5",
+                    width=["100%", "100%", "290px"],
+                    padding="24px",
+                    box_sizing="border_box",
+                    background_color="#1A1A1A",
+                    border="1px solid #2B2B2B",
+                    border_radius="12px",
+                    flex_shrink="0",
+                ),
+                rx.vstack(
+                    rx.hstack(
+                        rx.icon("search", size=18, color="#A6A6A6"),
+                        rx.input(
+                            value=ProductState.busca_catalogo,
+                            on_change=ProductState.atualizar_busca_catalogo,
+                            placeholder="Digite o nome ou descrição do produto...",
+                            aria_label="Buscar por nome ou descrição",
+                            background_color="transparent",
+                            border="none",
+                            border_radius="0",
+                            color="#F4F4F4",
+                            width="100%",
+                            padding_x="0",
+                            outline="none",
+                            box_shadow="none",
+                            _focus={
+                                "outline": "none",
+                                "border": "none",
+                                "box_shadow": "none",
+                                "background_color": "transparent",
+                            },
+                        ),
+                        align="center",
+                        spacing="3",
+                        width="100%",
+                        padding_x="4",
+                        background_color="#141414",
+                        border="1px solid #333333",
+                        border_radius="10px",
+                    ),
+                    rx.hstack(
+                        rx.hstack(
+                            rx.text(
+                                ProductState.produtos_catalogo_filtrados.length(),
+                                color="#FFB800",
+                                font_weight="bold",
+                            ),
+                            rx.text(
+                                " produtos encontrados",
+                                size="2",
+                                color="#B5B5B5",
+                            ),
+                            align="center",
+                            spacing="1",
+                        ),
+                        rx.flex(
+                            rx.text(
+                                "Ordenar por:",
+                                size="2",
+                                color="#D0D0D0",
+                                white_space="nowrap",
+                            ),
+                            rx.select.root(
+                                rx.select.trigger(
+                                    color="#F4F4F4",
+                                    background_color="#141414",
+                                    border="1px solid #333333",
+                                    width="100%",
+                                    max_width="180px",
+                                ),
+                                rx.select.content(
+                                    rx.select.group(
+                                        rx.select.item(
+                                            "Destaques",
+                                            value="Destaques",
+                                        ),
+                                        rx.select.item(
+                                            "Menor Preço",
+                                            value="Menor Preço",
+                                        ),
+                                        rx.select.item(
+                                            "Maior Preço",
+                                            value="Maior Preço",
+                                        ),
+                                        rx.select.item("A-Z", value="A-Z"),
+                                    ),
+                                    background_color="#1A1A1A",
+                                    color="#F4F4F4",
+                                ),
+                                value=ProductState.ordenacao_catalogo,
+                                on_change=ProductState.selecionar_ordenacao_catalogo,
+                                width="100%",
+                                max_width="180px",
+                                min_width="0",
+                            ),
+                            direction=rx.breakpoints(
+                                initial="column",
+                                sm="row",
+                            ),
+                            align=rx.breakpoints(
+                                initial="start",
+                                sm="center",
+                            ),
+                            gap="2",
+                            width=rx.breakpoints(initial="100%", sm="267px"),
+                            min_width="0",
+                            max_width="100%",
+                        ),
+                        justify="between",
+                        align="center",
+                        flex_wrap="wrap",
+                        width="100%",
+                        gap="3",
+                        min_width="0",
+                    ),
+                    rx.cond(
+                        ProductState.erro_carregamento != "",
+                        rx.callout(
+                            ProductState.erro_carregamento,
+                            color_scheme="red",
+                            role="alert",
+                            width="100%",
+                        ),
+                        rx.fragment(),
+                    ),
+                    rx.cond(
+                        ProductState.carregando_dados,
+                        rx.grid(
+                            *[
+                                rx.vstack(
+                                    rx.skeleton(
+                                        height="190px",
+                                        width="100%",
+                                        border_radius="8px",
+                                    ),
+                                    rx.skeleton(height="18px", width="60%"),
+                                    rx.skeleton(height="18px", width="85%"),
+                                    rx.skeleton(height="36px", width="100%"),
+                                    spacing="3",
+                                    padding="4",
+                                    background_color="#1A1A1A",
+                                    border="1px solid #2B2B2B",
+                                    border_radius="12px",
+                                    width="100%",
+                                )
+                                for _ in range(4)
+                            ],
+                            columns=rx.breakpoints(initial="1", sm="2", lg="4"),
+                            spacing="4",
+                            width="100%",
+                            padding_y="2",
+                        ),
+                        rx.cond(
+                            ProductState.produtos_catalogo_filtrados.length() > 0,
+                            rx.grid(
+                                rx.foreach(
+                                    ProductState.produtos_catalogo_filtrados,
+                                    card_produto,
+                                ),
+                                columns=rx.breakpoints(
+                                    initial="1",
+                                    sm="2",
+                                    lg="4",
+                                ),
+                                spacing="4",
+                                width="100%",
+                                padding_y="2",
+                            ),
+                            rx.cond(
+                                ProductState.produtos_carregados,
+                                rx.center(
+                                    rx.vstack(
+                                        rx.icon(
+                                            "search-x",
+                                            size=36,
+                                            color="#FFB800",
+                                        ),
+                                        rx.heading(
+                                            "Nenhum produto encontrado",
+                                            size="4",
+                                            color="#F4F4F4",
+                                        ),
+                                        rx.text(
+                                            "Ajuste sua busca ou limpe os filtros para ver todos os produtos.",
+                                            color="#A6A6A6",
+                                            text_align="center",
+                                        ),
+                                        rx.button(
+                                            "Limpar filtros",
+                                            on_click=ProductState.limpar_filtros_catalogo,
+                                            background_color="#FFB800",
+                                            color="#101010",
+                                            _hover={
+                                                "background_color": "#FFD166"
+                                            },
+                                        ),
+                                        align="center",
+                                        spacing="4",
+                                    ),
+                                    min_height="300px",
+                                    width="100%",
+                                    background_color="#1A1A1A",
+                                    border="1px solid #2B2B2B",
+                                    border_radius="12px",
+                                ),
+                                rx.cond(
+                                    ProductState.erro_carregamento != "",
+                                    rx.center(
+                                        rx.text(
+                                            "Não foi possível carregar o catálogo.",
+                                            color="#F87171",
+                                        ),
+                                        min_height="240px",
+                                        width="100%",
+                                    ),
+                                    rx.center(
+                                        rx.vstack(
+                                            rx.spinner(color="#FFB800"),
+                                            rx.text(
+                                                "Carregando catálogo...",
+                                                color="#A6A6A6",
+                                            ),
+                                            align="center",
+                                            spacing="3",
+                                        ),
+                                        min_height="240px",
+                                        width="100%",
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    align="start",
+                    spacing="5",
+                    max_width="100%",
+                    min_width="0",
+                    flex="1",
+                ),
+                direction=rx.breakpoints(initial="column", lg="row"),
+                align="start",
+                spacing="5",
+                width="100%",
+                box_sizing="border_box",
+            ),
+            width="100%",
+            padding_x=["16px", "24px", "48px"],
+            padding_bottom="10",
+            spacing="6",
+            box_sizing="border_box",
+        ),
+        rodape_loja(),
+        auth_modal(),
+        on_mount=ProductState.carregar_dados,
+        width="100%",
+        min_height="100vh",
+        overflow_x="hidden",
+        background_color="#090909",
+        color="#F4F4F4",
+        font_family="Arial, Helvetica, sans-serif",
     )
 
 
@@ -1431,6 +2035,10 @@ def pagina_carrinho() -> rx.Component:
                     justify="between",
                     align="center",
                     width="100%",
+                ),
+                rx.foreach(
+                    ProductState.prateleiras_catalogo,
+                    prateleira_catalogo,
                 ),
                 rx.hstack(
                     rx.text("🛒", size="8", color="#F2A900"),
@@ -2965,8 +3573,13 @@ def pagina_conta() -> rx.Component:
     )
 
 
-app = rx.App()
+app = rx.App(stylesheets=["/storefront.css"])
 app.add_page(index, title="Suplementa+ | E-commerce")
+app.add_page(
+    pagina_catalogo,
+    route="/produtos",
+    title="Suplementa+ | Catálogo",
+)
 app.add_page(
     pagina_carrinho,
     route="/carrinho",

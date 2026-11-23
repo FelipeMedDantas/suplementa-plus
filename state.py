@@ -1,6 +1,7 @@
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_HALF_UP
 from itertools import combinations
 from typing import Any, TypedDict
+import unicodedata
 
 import asyncio
 
@@ -112,6 +113,21 @@ class CatalogProductView(TypedDict):
     descricao: str
     imagem: str
     preco_base: str
+    categoria: str
+    preco_original_formatado: str
+    preco_pix_formatado: str
+    preco_invalido: bool
+
+
+class CatalogCategoryView(TypedDict):
+    categoria_key: str
+    nome: str
+
+
+class CatalogShelfView(TypedDict):
+    categoria_key: str
+    nome: str
+    produtos: list[CatalogProductView]
 
 
 class AccessorySuggestionView(TypedDict):
@@ -269,6 +285,247 @@ def _category_name(
     if isinstance(product_category, str) and product_category.strip():
         return product_category.strip()
     return "não identificada"
+
+
+def _normalize_catalog_text(value: Any) -> str:
+    normalized = unicodedata.normalize("NFKD", str(value or ""))
+    return "".join(
+        character
+        for character in normalized
+        if not unicodedata.combining(character)
+    ).casefold().strip()
+
+
+def _parse_catalog_price_bound(value: str, label: str) -> Decimal | None:
+    if not value.strip():
+        return None
+    try:
+        price = Decimal(value.strip().replace(",", "."))
+    except (InvalidOperation, ValueError):
+        raise ValueError(f"O preço {label} deve ser um número válido.")
+    if not price.is_finite() or price < 0:
+        raise ValueError(f"O preço {label} deve ser maior ou igual a zero.")
+    return price
+
+
+def _catalog_price_bounds(
+    minimum_value: str,
+    maximum_value: str,
+) -> tuple[Decimal | None, Decimal | None]:
+    minimum = _parse_catalog_price_bound(minimum_value, "mínimo")
+    maximum = _parse_catalog_price_bound(maximum_value, "máximo")
+    if minimum is not None and maximum is not None and minimum > maximum:
+        raise ValueError("O preço mínimo não pode superar o preço máximo.")
+    return minimum, maximum
+
+
+def _catalog_price_slider_max(products: list[dict[str, Any]]) -> int:
+    prices: list[Decimal] = []
+    for product in products:
+        try:
+            prices.append(_parse_product_price(product))
+        except ValueError:
+            continue
+    if not prices:
+        return 100
+    return max(
+        100,
+        int((max(prices) * 100).to_integral_value(rounding=ROUND_CEILING)),
+    )
+
+
+def _catalog_price_slider_range(
+    minimum_value: str,
+    maximum_value: str,
+    slider_max: int,
+) -> list[int]:
+    try:
+        minimum, maximum = _catalog_price_bounds(minimum_value, maximum_value)
+    except ValueError:
+        return [0, slider_max]
+
+    minimum_cents = (
+        0
+        if minimum is None
+        else int((minimum * 100).to_integral_value(rounding=ROUND_HALF_UP))
+    )
+    maximum_cents = (
+        slider_max
+        if maximum is None
+        else int((maximum * 100).to_integral_value(rounding=ROUND_HALF_UP))
+    )
+    minimum_cents = min(max(minimum_cents, 0), slider_max)
+    maximum_cents = min(max(maximum_cents, 0), slider_max)
+    if minimum_cents > maximum_cents:
+        return [0, slider_max]
+    return [minimum_cents, maximum_cents]
+
+
+def _catalog_price_range_error(
+    minimum_value: str,
+    maximum_value: str,
+) -> str:
+    try:
+        _catalog_price_bounds(minimum_value, maximum_value)
+    except ValueError as error:
+        return str(error)
+    return ""
+
+
+def _catalog_product_view(
+    product: dict[str, Any],
+    categories: list[dict[str, Any]],
+) -> CatalogProductView:
+    try:
+        price = _parse_product_price(product)
+    except ValueError:
+        price = None
+
+    return {
+        "product_key": str(product.get("id", "")),
+        "nome": product_name(product),
+        "marca": str(product.get("marca") or ""),
+        "descricao": str(product.get("descricao") or ""),
+        "imagem": str(product.get("imagem") or product.get("imagem_url") or ""),
+        "preco_base": str(product.get("preco_base", "")),
+        "categoria": _category_name(product, categories),
+        "preco_original_formatado": (
+            _format_brl(price) if price is not None else "Preço indisponível"
+        ),
+        "preco_pix_formatado": (
+            _format_brl(price * Decimal("0.95"))
+            if price is not None
+            else ""
+        ),
+        "preco_invalido": price is None,
+    }
+
+
+def _catalog_product_views(
+    products: list[dict[str, Any]],
+    categories: list[dict[str, Any]],
+) -> list[CatalogProductView]:
+    return [_catalog_product_view(product, categories) for product in products]
+
+
+def _filter_catalog_products(
+    products: list[dict[str, Any]],
+    categories: list[dict[str, Any]],
+    search_value: str,
+    category_value: str,
+    minimum_value: str,
+    maximum_value: str,
+    sort_value: str,
+) -> list[CatalogProductView]:
+    search = _normalize_catalog_text(search_value)
+    try:
+        minimum, maximum = _catalog_price_bounds(minimum_value, maximum_value)
+    except ValueError:
+        minimum, maximum = None, None
+
+    filtered_products = []
+    for product in products:
+        view = _catalog_product_view(product, categories)
+        if search and search not in _normalize_catalog_text(
+            f"{view['nome']} {view['descricao']}"
+        ):
+            continue
+
+        if category_value not in ("Todas", "Todos", ""):
+            category_id = _category_id(product) or ""
+            if (
+                category_value != category_id
+                and _normalize_catalog_text(category_value)
+                != _normalize_catalog_text(view["categoria"])
+            ):
+                continue
+
+        if minimum is not None or maximum is not None:
+            try:
+                price = _parse_product_price(product)
+            except ValueError:
+                continue
+            if minimum is not None and price < minimum:
+                continue
+            if maximum is not None and price > maximum:
+                continue
+
+        filtered_products.append((product, view))
+
+    if sort_value == "A-Z":
+        filtered_products.sort(
+            key=lambda entry: _normalize_catalog_text(entry[1]["nome"])
+        )
+    elif sort_value in ("Menor Preço", "Maior Preço"):
+        valid_products = []
+        invalid_products = []
+        for product, view in filtered_products:
+            try:
+                price = _parse_product_price(product)
+            except ValueError:
+                invalid_products.append(view)
+            else:
+                valid_products.append((price, view))
+        valid_products.sort(
+            key=lambda entry: entry[0],
+            reverse=sort_value == "Maior Preço",
+        )
+        return [view for _, view in valid_products] + invalid_products
+
+    return [view for _, view in filtered_products]
+
+
+def _catalog_category_views(
+    categories: list[dict[str, Any]],
+) -> list[CatalogCategoryView]:
+    category_views = []
+    for category in categories:
+        category_id = category.get(
+            "id",
+            category.get("id_categoria", category.get("categoria_id", "")),
+        )
+        name = (
+            category.get("nome")
+            or category.get("Nome")
+            or category.get("name")
+            or ""
+        )
+        if str(category_id).strip() and str(name).strip():
+            category_views.append(
+                {
+                    "categoria_key": str(category_id).strip(),
+                    "nome": str(name).strip(),
+                }
+            )
+    return category_views
+
+
+def _catalog_shelves(
+    products: list[dict[str, Any]],
+    categories: list[dict[str, Any]],
+) -> list[CatalogShelfView]:
+    product_views = _catalog_product_views(products, categories)
+    shelves = []
+    for category in _catalog_category_views(categories):
+        category_id = category["categoria_key"]
+        category_name = _normalize_catalog_text(category["nome"])
+        shelf_products = [
+            view
+            for product, view in zip(products, product_views)
+            if (
+                (_category_id(product) or "") == category_id
+                or _normalize_catalog_text(view["categoria"]) == category_name
+            )
+        ]
+        if shelf_products:
+            shelves.append(
+                {
+                    "categoria_key": category_id,
+                    "nome": category["nome"],
+                    "produtos": shelf_products,
+                }
+            )
+    return shelves
 
 
 def _format_brl(value: Decimal) -> str:
@@ -618,7 +875,18 @@ class ProductState(rx.State):
     categorias: list[dict] = []
     categoria_selecionada: str = "Todas"
     produtos_carregados: bool = False
+    carregando_dados: bool = False
     erro_carregamento: str = ""
+    busca_catalogo: str = ""
+    categoria_catalogo: str = "Todas"
+    preco_minimo_catalogo: str = ""
+    preco_maximo_catalogo: str = ""
+    categoria_catalogo_pendente: str = "Todas"
+    preco_minimo_catalogo_pendente: str = ""
+    preco_maximo_catalogo_pendente: str = ""
+    ordenacao_catalogo: str = "Destaques"
+    erro_filtros_catalogo: str = ""
+    menu_catalogo_aberto: bool = False
     assistente_aberto: bool = False
     objetivo_selecionado: str = ""
     orcamento_input: str = ""
@@ -642,21 +910,127 @@ class ProductState(rx.State):
 
     @rx.var
     def produtos_catalogo_visualizacao(self) -> list[CatalogProductView]:
-        return [
-            {
-                "product_key": str(product.get("id", "")),
-                "nome": product_name(product),
-                "marca": str(product.get("marca") or ""),
-                "descricao": str(product.get("descricao") or ""),
-                "imagem": str(
-                    product.get("imagem")
-                    or product.get("imagem_url")
-                    or ""
-                ),
-                "preco_base": str(product.get("preco_base", "")),
-            }
-            for product in self.produtos
-        ]
+        return _catalog_product_views(self.produtos, self.categorias)
+
+    @rx.var
+    def produtos_catalogo_filtrados(self) -> list[CatalogProductView]:
+        return _filter_catalog_products(
+            self.produtos,
+            self.categorias,
+            self.busca_catalogo,
+            self.categoria_catalogo,
+            self.preco_minimo_catalogo,
+            self.preco_maximo_catalogo,
+            self.ordenacao_catalogo,
+        )
+
+    @rx.var
+    def categorias_catalogo_visualizacao(self) -> list[CatalogCategoryView]:
+        return _catalog_category_views(self.categorias)
+
+    @rx.var
+    def preco_maximo_catalogo_slider(self) -> int:
+        return _catalog_price_slider_max(self.produtos)
+
+    @rx.var
+    def intervalo_preco_catalogo_slider(self) -> list[int]:
+        return _catalog_price_slider_range(
+            self.preco_minimo_catalogo_pendente,
+            self.preco_maximo_catalogo_pendente,
+            self.preco_maximo_catalogo_slider,
+        )
+
+    @rx.var
+    def prateleiras_catalogo(self) -> list[CatalogShelfView]:
+        return _catalog_shelves(self.produtos, self.categorias)
+
+    @rx.event
+    def atualizar_busca_catalogo(self, value: str):
+        self.busca_catalogo = value
+
+    @rx.event
+    def selecionar_categoria_catalogo(self, category: str):
+        self.categoria_catalogo_pendente = category or "Todas"
+
+    @rx.event
+    def abrir_categoria_catalogo(self, category: str):
+        self.categoria_catalogo = category or "Todas"
+        self.categoria_catalogo_pendente = self.categoria_catalogo
+        return rx.redirect("/produtos")
+
+    def _atualizar_erro_faixa_catalogo(self):
+        self.erro_filtros_catalogo = _catalog_price_range_error(
+            self.preco_minimo_catalogo_pendente,
+            self.preco_maximo_catalogo_pendente,
+        )
+
+    @rx.event
+    def atualizar_preco_minimo_catalogo(self, value: str):
+        self.preco_minimo_catalogo_pendente = value
+        self._atualizar_erro_faixa_catalogo()
+
+    @rx.event
+    def atualizar_preco_maximo_catalogo(self, value: str):
+        self.preco_maximo_catalogo_pendente = value
+        self._atualizar_erro_faixa_catalogo()
+
+    @rx.event
+    def atualizar_intervalo_preco_catalogo_slider(
+        self,
+        value: list[float | int],
+    ):
+        slider_max = self.preco_maximo_catalogo_slider
+        if len(value) != 2:
+            raise ValueError("O intervalo de preço selecionado é inválido.")
+        minimum = min(max(int(round(value[0])), 0), slider_max)
+        maximum = min(max(int(round(value[1])), minimum), slider_max)
+        self.preco_minimo_catalogo_pendente = f"{minimum / 100:.2f}"
+        self.preco_maximo_catalogo_pendente = (
+            "" if maximum == slider_max else f"{maximum / 100:.2f}"
+        )
+        self.erro_filtros_catalogo = _catalog_price_range_error(
+            self.preco_minimo_catalogo_pendente,
+            self.preco_maximo_catalogo_pendente,
+        )
+
+    @rx.event
+    def aplicar_filtros_catalogo(self):
+        self.erro_filtros_catalogo = _catalog_price_range_error(
+            self.preco_minimo_catalogo_pendente,
+            self.preco_maximo_catalogo_pendente,
+        )
+        if self.erro_filtros_catalogo:
+            return
+        self.categoria_catalogo = self.categoria_catalogo_pendente
+        self.preco_minimo_catalogo = self.preco_minimo_catalogo_pendente
+        self.preco_maximo_catalogo = self.preco_maximo_catalogo_pendente
+
+    @rx.event
+    def selecionar_ordenacao_catalogo(self, value: str):
+        if value not in (
+            "Destaques",
+            "Menor Preço",
+            "Maior Preço",
+            "A-Z",
+        ):
+            raise ValueError("Ordenação de catálogo inválida.")
+        self.ordenacao_catalogo = value
+
+    @rx.event
+    def alternar_menu_catalogo(self):
+        self.menu_catalogo_aberto = not self.menu_catalogo_aberto
+
+    @rx.event
+    def limpar_filtros_catalogo(self):
+        self.busca_catalogo = ""
+        self.categoria_catalogo = "Todas"
+        self.preco_minimo_catalogo = ""
+        self.preco_maximo_catalogo = ""
+        self.categoria_catalogo_pendente = "Todas"
+        self.preco_minimo_catalogo_pendente = ""
+        self.preco_maximo_catalogo_pendente = ""
+        self.ordenacao_catalogo = "Destaques"
+        self.erro_filtros_catalogo = ""
 
     @rx.var
     def quantidade_carrinho(self) -> int:
@@ -1042,8 +1416,10 @@ class ProductState(rx.State):
         url_produtos = "https://x8ki-letl-twmt.n7.xano.io/api:vForgZRM/produto"
         url_categorias = "https://x8ki-letl-twmt.n7.xano.io/api:vForgZRM/categoria"
 
+        self.carregando_dados = True
         self.produtos_carregados = False
         self.produtos = []
+        self.categorias = []
         self.erro_carregamento = ""
         try:
             res_prod = requests.get(url_produtos, timeout=10)
@@ -1068,6 +1444,8 @@ class ProductState(rx.State):
         except (requests.RequestException, ValueError) as error:
             self.erro_carregamento = f"Erro ao carregar dados do Xano: {error}"
             print(self.erro_carregamento)
+        finally:
+            self.carregando_dados = False
 
     @rx.event
     def selecionar_objetivo(self, objective: str):
