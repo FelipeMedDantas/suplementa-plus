@@ -1643,11 +1643,7 @@ class ProductState(rx.State):
         try:
             res_prod = requests.get(url_produtos, timeout=10)
             res_prod.raise_for_status()
-            produtos = res_prod.json()
-            if not isinstance(produtos, list) or not all(
-                isinstance(produto, dict) for produto in produtos
-            ):
-                raise ValueError("A resposta de produtos do Xano é inválida.")
+            produtos = _xano_product_records(res_prod.json())
             self.produtos = produtos
             self.produtos_carregados = True
 
@@ -2140,6 +2136,11 @@ def _auth_user(payload: dict[str, Any]) -> dict[str, Any]:
     return user if isinstance(user, dict) else payload
 
 
+def _auth_role(user: dict[str, Any]) -> str:
+    role = user.get("role")
+    return role if isinstance(role, str) and role in {"admin", "user"} else ""
+
+
 class AuthState(ProductState):
     email: str = ""
     password: str = ""
@@ -2156,6 +2157,10 @@ class AuthState(ProductState):
     @rx.var
     def is_logged_in(self) -> bool:
         return bool(self.token.strip())
+
+    @rx.var
+    def user_role(self) -> str:
+        return self.role
 
     @rx.event
     def atualizar_email(self, value: str):
@@ -2276,18 +2281,13 @@ class AuthState(ProductState):
                 "O serviço de autenticação não retornou um token válido."
             )
             return
-
         user = _auth_user(payload)
-        role = user.get("role")
+        user = _auth_user(payload)
         self.token = token.strip()
         self.user_id = str(user.get("id") or user.get("user_id") or "")
         self.email = str(user.get("email") or email)
         self.nome = str(user.get("nome") or user.get("name") or "")
-        self.role = (
-            role
-            if isinstance(role, str) and role in {"cliente", "admin"}
-            else ""
-        )
+        self.role = _auth_role(user)
         self.password = ""
         self.confirm_password = ""
         self.show_modal = False
@@ -2320,7 +2320,7 @@ class AuthState(ProductState):
                     "name": nome,
                     "email": email,
                     "password": self.password,
-                    "role": "cliente",
+                    "role": "user",
                 },
                 timeout=10,
             )
@@ -2404,17 +2404,12 @@ class AuthState(ProductState):
                 "O serviço de autenticação retornou uma resposta inválida."
             )
             return
-
         user = _auth_user(payload)
-        role = user.get("role")
+        user = _auth_user(payload)
         self.user_id = str(user.get("id") or user.get("user_id") or "")
         self.email = str(user.get("email") or self.email)
         self.nome = str(user.get("nome") or user.get("name") or "")
-        self.role = (
-            role
-            if isinstance(role, str) and role in {"cliente", "admin"}
-            else ""
-        )
+        self.role = _auth_role(user)
 
 
 class CheckoutState(AuthState):
@@ -3295,3 +3290,925 @@ class AccountState(AuthState):
         self.checkout_mensagem = ""
         yield rx.toast.info("Sua conta foi excluída.", position="top-right")
         yield rx.redirect("/")
+
+
+ADMIN_API_BASE_URL = "https://x8ki-letl-twmt.n7.xano.io/api:vForgZRM"
+ADMIN_ORDER_STATUSES = (
+    "Aguardando Pagamento",
+    "Pago",
+    "Em Separação",
+    "Enviado",
+    "Entregue",
+    "Cancelado",
+)
+
+
+def _admin_json_list(value: Any, field_name: str) -> list[Any]:
+    if value is None or value == "":
+        return []
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError as error:
+            raise ValueError(f"{field_name} contém JSON inválido.") from error
+    if not isinstance(value, list):
+        raise ValueError(f"{field_name} deve ser uma lista.")
+    return value
+
+
+def _admin_records(payload: Any, label: str) -> list[dict[str, Any]]:
+    if not isinstance(payload, list) or not all(
+        isinstance(item, dict) for item in payload
+    ):
+        raise ValueError(f"A resposta de {label} não é uma lista válida.")
+    return payload
+
+
+def _xano_product_records(payload: Any) -> list[dict[str, Any]]:
+    if not isinstance(payload, list) or not all(
+        isinstance(product, dict) for product in payload
+    ):
+        raise ValueError("A resposta de produtos do Xano é inválida.")
+    return payload
+
+
+def _admin_items_summary(value: Any) -> str:
+    try:
+        items = _admin_json_list(value, "itens_json")
+    except ValueError:
+        return "Itens indisponíveis (dados inválidos)"
+    if not all(isinstance(item, dict) for item in items):
+        return "Itens indisponíveis (dados inválidos)"
+    return ", ".join(
+        f"{item.get('quantidade', 1)} × "
+        f"{str(item.get('nome') or item.get('Nome') or 'Produto')}"
+        for item in items
+    ) or "Sem itens"
+
+
+def _admin_low_stock_count(products: list[dict[str, Any]]) -> int:
+    count = 0
+    for product in products:
+        try:
+            stock = Decimal(str(product["estoque"]))
+        except (KeyError, InvalidOperation, TypeError) as error:
+            raise ValueError("Produto contém um estoque inválido.") from error
+        if not stock.is_finite() or stock != stock.to_integral_value():
+            raise ValueError("Produto contém um estoque inválido.")
+        if stock <= 5:
+            count += 1
+    return count
+
+
+def _admin_revenue(orders: list[dict[str, Any]]) -> Decimal:
+    revenue = Decimal("0")
+    for order in orders:
+        if str(order.get("status", "")).strip().casefold() == "cancelado":
+            continue
+        try:
+            total = Decimal(str(order["total"]))
+        except (KeyError, InvalidOperation, TypeError) as error:
+            raise ValueError("Pedido contém um total inválido.") from error
+        if not total.is_finite():
+            raise ValueError("Pedido contém um total inválido.")
+        revenue += total
+    return revenue
+
+
+class AdminState(AuthState):
+    produtos_admin: list[dict[str, Any]] = []
+    categorias_admin: list[dict[str, Any]] = []
+    pedidos_admin: list[dict[str, Any]] = []
+    carregando_admin: bool = False
+    carregando_produtos_admin: bool = False
+    carregando_categorias_admin: bool = False
+    carregando_pedidos_admin: bool = False
+    erro_admin: str = ""
+    busca_admin: str = ""
+    filtro_categoria_admin: str = ""
+    filtro_status_pedido: str = ""
+    filtro_confirmacao: str = ""
+    modal_produto_aberto: bool = False
+    modal_categoria_aberto: bool = False
+    confirmacao_exclusao_aberta: bool = False
+    exclusao_tipo: str = ""
+    exclusao_id: str = ""
+    produto_id_edicao: str = ""
+    categoria_id_edicao: str = ""
+    produto_nome: str = ""
+    produto_marca: str = ""
+    produto_categoria_id: str = ""
+    produto_preco_base: str = ""
+    produto_estoque: str = ""
+    produto_objetivo_tags: list[str] = []
+    produto_variacoes: list[dict[str, str]] = []
+    produto_imagem_url: str = ""
+    produto_descricao: str = ""
+    produto_alertas: list[str] = []
+    produto_destaque: bool = False
+    produto_imagens_extras: list[str] = []
+    categoria_nome: str = ""
+    categoria_descricao: str = ""
+    salvando_admin: bool = False
+
+    @rx.var
+    def is_admin(self) -> bool:
+        return bool(self.token.strip()) and self.user_role == "admin"
+
+    @rx.var
+    def total_produtos_admin(self) -> int:
+        return len(self.produtos_admin)
+
+    @rx.var
+    def estoque_baixo_admin(self) -> int:
+        return _admin_low_stock_count(self.produtos_admin)
+
+    @rx.var
+    def total_pedidos_admin(self) -> int:
+        return len(self.pedidos_admin)
+
+    @rx.var
+    def faturamento_total_admin(self) -> float:
+        return float(_admin_revenue(self.pedidos_admin))
+
+    @rx.var
+    def faturamento_total_formatado(self) -> str:
+        return _format_brl(Decimal(str(self.faturamento_total_admin)))
+
+    @rx.var
+    def produtos_filtrados_admin(self) -> list[dict[str, Any]]:
+        query = self.busca_admin.strip().casefold()
+        return [
+            product
+            for product in self.produtos_admin
+            if (not query or query in self._texto_produto(product))
+            and (
+                not self.filtro_categoria_admin
+                or str(product.get("categoria_id", "")) == self.filtro_categoria_admin
+            )
+        ]
+
+    @rx.var
+    def pedidos_filtrados_admin(self) -> list[dict[str, Any]]:
+        return [
+            order
+            for order in self.pedidos_admin
+            if not self.filtro_status_pedido
+            or order.get("status") == self.filtro_status_pedido
+        ]
+
+    @staticmethod
+    def _estoque_produto(product: dict[str, Any]) -> int:
+        try:
+            stock = Decimal(str(product["estoque"]))
+        except (KeyError, InvalidOperation, TypeError) as error:
+            raise ValueError("Produto contém um estoque inválido.") from error
+        if not stock.is_finite() or stock != stock.to_integral_value():
+            raise ValueError("Produto contém um estoque inválido.")
+        return int(stock)
+
+    @staticmethod
+    def _texto_produto(product: dict[str, Any]) -> str:
+        return " ".join(
+            str(product.get(key) or "")
+            for key in ("Nome", "nome", "marca", "descricao", "categoria_nome")
+        ).casefold()
+
+    def _tem_acesso_admin(self) -> bool:
+        return bool(self.token.strip()) and self.user_role == "admin"
+
+    def _nega_acesso_admin(self):
+        if not self.token.strip():
+            self.erro_admin = "Entre com uma conta administradora para continuar."
+            self.show_modal = True
+            self.is_login_view = True
+        else:
+            self.erro_admin = "Acesso restrito a administradores."
+        events = [rx.toast.error(self.erro_admin, position="top-right")]
+        if not self.token.strip() or self.role != "admin":
+            events.append(rx.redirect("/"))
+        return events
+
+    @rx.event
+    def proteger_painel(self):
+        if not self._tem_acesso_admin():
+            return rx.redirect("/")
+
+    @rx.event
+    def atualizar_busca_admin(self, valor: str):
+        self.busca_admin = valor
+
+    @rx.event
+    def atualizar_filtro_categoria_admin(self, valor: str):
+        self.filtro_categoria_admin = "" if valor == "todas" else valor
+
+    @rx.event
+    def atualizar_filtro_status_pedido(self, valor: str):
+        self.filtro_status_pedido = "" if valor == "todos" else valor
+
+    @rx.event
+    def limpar_filtros_admin(self):
+        self.busca_admin = ""
+        self.filtro_categoria_admin = ""
+        self.filtro_status_pedido = ""
+
+    @rx.event
+    async def inicializar_painel_admin(self):
+        yield AuthState.check_session
+        yield AdminState.carregar_dados_admin
+
+    @rx.event
+    async def carregar_categorias_admin(self):
+        if not self._tem_acesso_admin():
+            for event in self._nega_acesso_admin():
+                yield event
+            return
+
+        self.carregando_categorias_admin = True
+        headers = {"Authorization": f"Bearer {self.token.strip()}"}
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                response = await client.get(
+                    f"{ADMIN_API_BASE_URL}/categoria",
+                    headers=headers,
+                )
+                response.raise_for_status()
+                categories = _admin_records(response.json(), "categorias")
+            self.categorias_admin = categories
+            self.erro_admin = ""
+        except (httpx.HTTPError, ValueError) as error:
+            self.erro_admin = "Não foi possível carregar as categorias."
+            print(f"Falha ao carregar categorias administrativas: {error}")
+            yield rx.toast.error(self.erro_admin, position="top-right")
+        finally:
+            self.carregando_categorias_admin = False
+
+    @rx.event
+    async def carregar_dados_admin(self):
+        if not self._tem_acesso_admin():
+            for event in self._nega_acesso_admin():
+                yield event
+            return
+
+        self.carregando_admin = True
+        self.erro_admin = ""
+        headers = {"Authorization": f"Bearer {self.token.strip()}"}
+        falhas: list[str] = []
+        try:
+            try:
+                async with httpx.AsyncClient(timeout=15.0) as client:
+                    response = await client.get(
+                        f"{ADMIN_API_BASE_URL}/produto", headers=headers
+                    )
+                    response.raise_for_status()
+                    products = _xano_product_records(response.json())
+                for product in products:
+                    self._estoque_produto(product)
+                self.produtos_admin = products
+            except (
+                httpx.HTTPError,
+                ValueError,
+                InvalidOperation,
+                TypeError,
+            ) as error:
+                falhas.append("produtos")
+                print(f"Falha ao carregar produtos administrativos: {error}")
+
+            try:
+                async with httpx.AsyncClient(timeout=15.0) as client:
+                    response = await client.get(
+                        f"{ADMIN_API_BASE_URL}/categoria", headers=headers
+                    )
+                    response.raise_for_status()
+                    categories = _admin_records(response.json(), "categorias")
+                self.categorias_admin = categories
+            except (httpx.HTTPError, ValueError, TypeError) as error:
+                falhas.append("categorias")
+                print(f"Falha ao carregar categorias administrativas: {error}")
+
+            try:
+                async with httpx.AsyncClient(timeout=15.0) as client:
+                    response = await client.get(
+                        f"{ADMIN_API_BASE_URL}/admin/pedidos", headers=headers
+                    )
+                    response.raise_for_status()
+                    orders = _admin_records(response.json(), "pedidos")
+                _admin_revenue(orders)
+                self.pedidos_admin = [
+                    {
+                        **order,
+                        "itens_admin_resumo": _admin_items_summary(
+                            order.get("itens_json", [])
+                        ),
+                    }
+                    for order in orders
+                ]
+            except (
+                httpx.HTTPError,
+                ValueError,
+                InvalidOperation,
+                TypeError,
+            ) as error:
+                falhas.append("pedidos")
+                print(f"Falha ao carregar pedidos administrativos: {error}")
+
+            if falhas:
+                self.erro_admin = (
+                    "Não foi possível carregar: " + ", ".join(falhas) + "."
+                )
+                yield rx.toast.error(self.erro_admin, position="top-right")
+        finally:
+            self.carregando_admin = False
+
+    @rx.event
+    async def novo_produto_admin(self):
+        if not self._tem_acesso_admin():
+            for event in self._nega_acesso_admin():
+                yield event
+            return
+        self.produto_id_edicao = ""
+        self.produto_nome = ""
+        self.produto_marca = ""
+        self.produto_categoria_id = ""
+        self.produto_preco_base = ""
+        self.produto_estoque = ""
+        self.produto_objetivo_tags = []
+        self.produto_variacoes = []
+        self.produto_imagem_url = ""
+        self.produto_descricao = ""
+        self.produto_alertas = []
+        self.produto_destaque = False
+        self.produto_imagens_extras = []
+        self.erro_admin = ""
+        self.modal_produto_aberto = True
+        if not self.categorias_admin:
+            yield AdminState.carregar_categorias_admin
+
+    @rx.event
+    async def editar_produto_admin(self, produto_id: str):
+        if not self._tem_acesso_admin():
+            for event in self._nega_acesso_admin():
+                yield event
+            return
+        product = next(
+            (
+                item
+                for item in self.produtos_admin
+                if str(item.get("id")) == str(produto_id)
+            ),
+            None,
+        )
+        if product is None:
+            self.erro_admin = "O produto selecionado não está disponível."
+            return
+        try:
+            goals = _admin_json_list(product.get("objetivo_tag"), "objetivo_tag")
+            variations = _admin_json_list(product.get("variacoes"), "variacoes")
+            alerts = _admin_json_list(
+                product.get("alertas_restricao"), "alertas_restricao"
+            )
+            extra_images = _admin_json_list(
+                product.get("imagens_extras"), "imagens_extras"
+            )
+            if not all(isinstance(value, str) for value in goals + alerts + extra_images):
+                raise ValueError("Os campos de lista do produto são inválidos.")
+            if not all(isinstance(value, dict) for value in variations):
+                raise ValueError("As variações do produto são inválidas.")
+        except ValueError as error:
+            self.erro_admin = str(error)
+            return
+
+        self.produto_id_edicao = str(product.get("id"))
+        self.produto_nome = str(product.get("Nome") or "")
+        self.produto_marca = str(product.get("marca") or "")
+        self.produto_categoria_id = (
+            str(product["categoria_id"])
+            if product.get("categoria_id") is not None
+            else ""
+        )
+        self.produto_preco_base = (
+            str(product["preco_base"])
+            if product.get("preco_base") is not None
+            else ""
+        )
+        self.produto_estoque = (
+            str(product["estoque"])
+            if product.get("estoque") is not None
+            else ""
+        )
+        self.produto_objetivo_tags = list(goals)
+        self.produto_variacoes = [
+            {
+                "sabor": str(item.get("sabor") or ""),
+                "tamanho": str(item.get("tamanho") or ""),
+                "preco": str(item.get("preco") or ""),
+                "estoque": str(item.get("estoque") or ""),
+            }
+            for item in variations
+        ]
+        self.produto_imagem_url = str(product.get("imagem_url") or "")
+        self.produto_descricao = str(product.get("descricao") or "")
+        self.produto_alertas = list(alerts)
+        self.produto_destaque = bool(product.get("destaque", False))
+        self.produto_imagens_extras = list(extra_images)
+        self.erro_admin = ""
+        self.modal_produto_aberto = True
+        if not self.categorias_admin:
+            yield AdminState.carregar_categorias_admin
+
+    @rx.event
+    def fechar_modal_produto_admin(self):
+        self.modal_produto_aberto = False
+
+    @rx.event
+    def atualizar_modal_produto_admin(self, aberto: bool):
+        self.modal_produto_aberto = aberto
+
+    @rx.event
+    def atualizar_campo_produto_admin(self, campo: str, valor: str):
+        allowed = {
+            "nome": "produto_nome",
+            "marca": "produto_marca",
+            "categoria_id": "produto_categoria_id",
+            "preco_base": "produto_preco_base",
+            "estoque": "produto_estoque",
+            "imagem_url": "produto_imagem_url",
+            "descricao": "produto_descricao",
+        }
+        attribute = allowed.get(campo)
+        if attribute:
+            setattr(self, attribute, valor)
+
+    @rx.event
+    def alternar_destaque_formulario_admin(self, valor: bool):
+        self.produto_destaque = valor
+
+    @rx.event
+    def adicionar_campo_lista_produto_admin(self, campo: str):
+        if campo == "objetivos":
+            self.produto_objetivo_tags = [*self.produto_objetivo_tags, ""]
+        elif campo == "alertas":
+            self.produto_alertas = [*self.produto_alertas, ""]
+        elif campo == "imagens":
+            self.produto_imagens_extras = [*self.produto_imagens_extras, ""]
+        elif campo == "variacoes":
+            self.produto_variacoes = [
+                *self.produto_variacoes,
+                {"sabor": "", "tamanho": "", "preco": "", "estoque": ""},
+            ]
+
+    @rx.event
+    def atualizar_item_lista_produto_admin(
+        self, campo: str, indice: int, valor: str
+    ):
+        collections = {
+            "objetivos": self.produto_objetivo_tags,
+            "alertas": self.produto_alertas,
+            "imagens": self.produto_imagens_extras,
+        }
+        if campo in collections and 0 <= indice < len(collections[campo]):
+            values = list(collections[campo])
+            values[indice] = valor
+            if campo == "objetivos":
+                self.produto_objetivo_tags = values
+            elif campo == "alertas":
+                self.produto_alertas = values
+            else:
+                self.produto_imagens_extras = values
+
+    @rx.event
+    def remover_item_lista_produto_admin(self, campo: str, indice: int):
+        collections = {
+            "objetivos": self.produto_objetivo_tags,
+            "alertas": self.produto_alertas,
+            "imagens": self.produto_imagens_extras,
+            "variacoes": self.produto_variacoes,
+        }
+        if campo not in collections or not 0 <= indice < len(collections[campo]):
+            return
+        values = list(collections[campo])
+        values.pop(indice)
+        if campo == "objetivos":
+            self.produto_objetivo_tags = values
+        elif campo == "alertas":
+            self.produto_alertas = values
+        elif campo == "imagens":
+            self.produto_imagens_extras = values
+        else:
+            self.produto_variacoes = values
+
+    @rx.event
+    def atualizar_variacao_produto_admin(
+        self, indice: int, campo: str, valor: str
+    ):
+        if campo not in {"sabor", "tamanho", "preco", "estoque"}:
+            return
+        if not 0 <= indice < len(self.produto_variacoes):
+            return
+        variations = [dict(item) for item in self.produto_variacoes]
+        variations[indice][campo] = valor
+        self.produto_variacoes = variations
+
+    def _payload_produto_admin(self) -> dict[str, Any]:
+        nome = self.produto_nome.strip()
+        if not nome:
+            raise ValueError("Informe o nome do produto.")
+        categoria_id_value = self.produto_categoria_id.strip()
+        if not categoria_id_value:
+            raise ValueError("Selecione uma categoria para o produto.")
+        try:
+            category_id = int(categoria_id_value)
+        except (TypeError, ValueError) as error:
+            raise ValueError("Selecione uma categoria válida para o produto.") from error
+        try:
+            price = Decimal(self.produto_preco_base.strip().replace(",", "."))
+            stock = int(self.produto_estoque)
+        except (InvalidOperation, TypeError, ValueError) as error:
+            raise ValueError(
+                "Categoria, preço e estoque devem conter valores válidos."
+            ) from error
+        if not price.is_finite() or price < 0 or stock < 0:
+            raise ValueError("Preço e estoque devem ser valores não negativos.")
+
+        variations: list[dict[str, Any]] = []
+        for variation in self.produto_variacoes:
+            sabor = variation.get("sabor", "").strip()
+            tamanho = variation.get("tamanho", "").strip()
+            price_value = variation.get("preco", "").strip()
+            stock_value = variation.get("estoque", "").strip()
+            if not any((sabor, tamanho, price_value, stock_value)):
+                continue
+            if not all((sabor, tamanho, price_value, stock_value)):
+                raise ValueError(
+                    "Preencha sabor, tamanho, preço e estoque de cada variação."
+                )
+            try:
+                variation_price = Decimal(price_value)
+                variation_stock = int(stock_value)
+            except (InvalidOperation, TypeError, ValueError) as error:
+                raise ValueError("Uma variação contém valores inválidos.") from error
+            if (
+                not variation_price.is_finite()
+                or variation_price < 0
+                or variation_stock < 0
+            ):
+                raise ValueError(
+                    "Preço e estoque da variação devem ser não negativos."
+                )
+            variations.append(
+                {
+                    "sabor": sabor,
+                    "tamanho": tamanho,
+                    "preco": float(variation_price),
+                    "estoque": variation_stock,
+                }
+            )
+
+        return {
+            "Nome": nome,
+            "marca": self.produto_marca.strip(),
+            "categoria_id": category_id,
+            "preco_base": float(price),
+            "estoque": stock,
+            "objetivo_tag": [
+                value.strip()
+                for value in self.produto_objetivo_tags
+                if value.strip()
+            ],
+            "variacoes": variations,
+            "imagem_url": self.produto_imagem_url.strip(),
+            "descricao": self.produto_descricao.strip(),
+            "alertas_restricao": [
+                value.strip() for value in self.produto_alertas if value.strip()
+            ],
+            "destaque": self.produto_destaque,
+            "imagens_extras": [
+                value.strip()
+                for value in self.produto_imagens_extras
+                if value.strip()
+            ],
+        }
+
+    @rx.event
+    async def salvar_produto_admin(self):
+        if not self._tem_acesso_admin():
+            for event in self._nega_acesso_admin():
+                yield event
+            return
+        try:
+            payload = self._payload_produto_admin()
+        except ValueError as error:
+            self.erro_admin = str(error)
+            yield rx.toast.error(self.erro_admin, position="top-right")
+            return
+
+        product_id = self.produto_id_edicao.strip()
+        url = f"{ADMIN_API_BASE_URL}/produto"
+        method = "POST"
+        if product_id:
+            url = f"{url}/{product_id}"
+            method = "PATCH"
+        self.salvando_admin = True
+        self.erro_admin = ""
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                response = await client.request(
+                    method,
+                    url,
+                    headers={"Authorization": f"Bearer {self.token.strip()}"},
+                    json=payload,
+                )
+                response.raise_for_status()
+            self.modal_produto_aberto = False
+            yield rx.toast.success("Produto salvo com sucesso!", position="top-right")
+            yield AdminState.carregar_dados_admin
+        except httpx.HTTPError as error:
+            self.erro_admin = "Não foi possível salvar o produto."
+            print(f"Falha ao salvar produto administrativo: {error}")
+            yield rx.toast.error(self.erro_admin, position="top-right")
+        finally:
+            self.salvando_admin = False
+
+    @rx.event
+    async def alternar_destaque_produto_admin(self, produto_id: str):
+        if not self._tem_acesso_admin():
+            for event in self._nega_acesso_admin():
+                yield event
+            return
+        product = next(
+            (
+                item
+                for item in self.produtos_admin
+                if str(item.get("id")) == str(produto_id)
+            ),
+            None,
+        )
+        if product is None:
+            self.erro_admin = "O produto selecionado não está disponível."
+            yield rx.toast.error(self.erro_admin, position="top-right")
+            return
+        try:
+            payload = self._payload_produto_from_record(
+                product, destaque=not bool(product.get("destaque", False))
+            )
+        except ValueError as error:
+            self.erro_admin = str(error)
+            yield rx.toast.error(self.erro_admin, position="top-right")
+            return
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                response = await client.patch(
+                    f"{ADMIN_API_BASE_URL}/produto/{produto_id}",
+                    headers={"Authorization": f"Bearer {self.token.strip()}"},
+                    json=payload,
+                )
+                response.raise_for_status()
+            self.produtos_admin = [
+                {**item, "destaque": payload["destaque"]}
+                if str(item.get("id")) == str(produto_id)
+                else item
+                for item in self.produtos_admin
+            ]
+            yield rx.toast.success("Destaque atualizado!", position="top-right")
+        except httpx.HTTPError as error:
+            self.erro_admin = "Não foi possível atualizar o destaque."
+            print(f"Falha ao atualizar destaque do produto: {error}")
+            yield rx.toast.error(self.erro_admin, position="top-right")
+
+    @staticmethod
+    def _payload_produto_from_record(
+        product: dict[str, Any], destaque: bool | None = None
+    ) -> dict[str, Any]:
+        try:
+            goals = _admin_json_list(product.get("objetivo_tag"), "objetivo_tag")
+            variations = _admin_json_list(product.get("variacoes"), "variacoes")
+            alerts = _admin_json_list(
+                product.get("alertas_restricao"), "alertas_restricao"
+            )
+            extra_images = _admin_json_list(
+                product.get("imagens_extras"), "imagens_extras"
+            )
+            category_id = int(product["categoria_id"])
+            price = float(product["preco_base"])
+            stock = int(product["estoque"])
+        except (KeyError, TypeError, ValueError, InvalidOperation) as error:
+            raise ValueError("Os dados do produto não são válidos para atualização.") from error
+        if (
+            not all(isinstance(item, str) for item in goals + alerts + extra_images)
+            or not all(isinstance(item, dict) for item in variations)
+        ):
+            raise ValueError("As listas do produto contêm dados inválidos.")
+        normalized_variations = []
+        for item in variations:
+            try:
+                normalized_variations.append(
+                    {
+                        "sabor": str(item["sabor"]),
+                        "tamanho": str(item["tamanho"]),
+                        "preco": float(item["preco"]),
+                        "estoque": int(item["estoque"]),
+                    }
+                )
+            except (KeyError, TypeError, ValueError, InvalidOperation) as error:
+                raise ValueError("Uma variação contém dados inválidos.") from error
+        return {
+            "Nome": str(product.get("Nome") or ""),
+            "marca": str(product.get("marca") or ""),
+            "categoria_id": category_id,
+            "preco_base": price,
+            "estoque": stock,
+            "objetivo_tag": goals,
+            "variacoes": normalized_variations,
+            "imagem_url": str(product.get("imagem_url") or ""),
+            "descricao": str(product.get("descricao") or ""),
+            "alertas_restricao": alerts,
+            "destaque": (
+                bool(product.get("destaque", False))
+                if destaque is None
+                else destaque
+            ),
+            "imagens_extras": extra_images,
+        }
+
+    @rx.event
+    def solicitar_exclusao_admin(self, tipo: str, item_id: str):
+        if tipo not in {"produto", "categoria"}:
+            return
+        self.exclusao_tipo = tipo
+        self.exclusao_id = str(item_id)
+        self.confirmacao_exclusao_aberta = True
+
+    @rx.event
+    def cancelar_exclusao_admin(self):
+        self.exclusao_tipo = ""
+        self.exclusao_id = ""
+        self.confirmacao_exclusao_aberta = False
+
+    @rx.event
+    async def confirmar_exclusao_admin(self):
+        if not self._tem_acesso_admin():
+            for event in self._nega_acesso_admin():
+                yield event
+            return
+        if self.exclusao_tipo not in {"produto", "categoria"} or not self.exclusao_id:
+            self.erro_admin = "Selecione um item válido para excluir."
+            yield rx.toast.error(self.erro_admin, position="top-right")
+            return
+        resource = self.exclusao_tipo
+        item_id = self.exclusao_id
+        endpoint = "produto" if resource == "produto" else "categoria"
+        collection = self.produtos_admin if resource == "produto" else self.categorias_admin
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                response = await client.delete(
+                    f"{ADMIN_API_BASE_URL}/{endpoint}/{item_id}",
+                    headers={"Authorization": f"Bearer {self.token.strip()}"},
+                )
+                response.raise_for_status()
+            if resource == "produto":
+                self.produtos_admin = [
+                    item for item in collection if str(item.get("id")) != item_id
+                ]
+            else:
+                self.categorias_admin = [
+                    item for item in collection if str(item.get("id")) != item_id
+                ]
+            self.exclusao_tipo = ""
+            self.exclusao_id = ""
+            self.confirmacao_exclusao_aberta = False
+            yield rx.toast.success(
+                "Item excluído com sucesso!", position="top-right"
+            )
+            if resource == "produto":
+                yield AdminState.carregar_dados_admin
+        except httpx.HTTPError as error:
+            self.erro_admin = "Não foi possível excluir o item."
+            print(f"Falha ao excluir {resource} administrativo: {error}")
+            yield rx.toast.error(self.erro_admin, position="top-right")
+
+    @rx.event
+    def nova_categoria_admin(self):
+        self.categoria_id_edicao = ""
+        self.categoria_nome = ""
+        self.categoria_descricao = ""
+        self.erro_admin = ""
+        self.modal_categoria_aberto = True
+
+    @rx.event
+    def editar_categoria_admin(self, categoria_id: str):
+        category = next(
+            (
+                item
+                for item in self.categorias_admin
+                if str(item.get("id")) == str(categoria_id)
+            ),
+            None,
+        )
+        if category is None:
+            self.erro_admin = "A categoria selecionada não está disponível."
+            return
+        self.categoria_id_edicao = str(category.get("id"))
+        self.categoria_nome = str(category.get("nome") or "")
+        self.categoria_descricao = str(category.get("descricao") or "")
+        self.erro_admin = ""
+        self.modal_categoria_aberto = True
+
+    @rx.event
+    def atualizar_campo_categoria_admin(self, campo: str, valor: str):
+        if campo == "nome":
+            self.categoria_nome = valor
+        elif campo == "descricao":
+            self.categoria_descricao = valor
+
+    @rx.event
+    def fechar_modal_categoria_admin(self):
+        self.modal_categoria_aberto = False
+
+    @rx.event
+    def atualizar_modal_categoria_admin(self, aberto: bool):
+        self.modal_categoria_aberto = aberto
+
+    @rx.event
+    def atualizar_confirmacao_exclusao_admin(self, aberta: bool):
+        self.confirmacao_exclusao_aberta = aberta
+        if not aberta:
+            self.exclusao_tipo = ""
+            self.exclusao_id = ""
+
+    @rx.event
+    async def salvar_categoria_admin(self):
+        if not self._tem_acesso_admin():
+            for event in self._nega_acesso_admin():
+                yield event
+            return
+        nome = self.categoria_nome.strip()
+        if not nome:
+            self.erro_admin = "Informe o nome da categoria."
+            yield rx.toast.error(self.erro_admin, position="top-right")
+            return
+        category_id = self.categoria_id_edicao.strip()
+        endpoint = f"{ADMIN_API_BASE_URL}/categoria"
+        method = "POST"
+        if category_id:
+            endpoint = f"{endpoint}/{category_id}"
+            method = "PATCH"
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                response = await client.request(
+                    method,
+                    endpoint,
+                    headers={"Authorization": f"Bearer {self.token.strip()}"},
+                    json={"nome": nome, "descricao": self.categoria_descricao.strip()},
+                )
+                response.raise_for_status()
+            self.modal_categoria_aberto = False
+            yield rx.toast.success("Categoria salva com sucesso!", position="top-right")
+            yield AdminState.carregar_dados_admin
+        except httpx.HTTPError as error:
+            self.erro_admin = "Não foi possível salvar a categoria."
+            print(f"Falha ao salvar categoria administrativa: {error}")
+            yield rx.toast.error(self.erro_admin, position="top-right")
+
+    @rx.event
+    async def atualizar_status_pedido_admin(self, pedido_id: str, status: str):
+        if not self._tem_acesso_admin():
+            for event in self._nega_acesso_admin():
+                yield event
+            return
+        if status not in ADMIN_ORDER_STATUSES:
+            self.erro_admin = "O status selecionado não é válido."
+            yield rx.toast.error(self.erro_admin, position="top-right")
+            return
+        order = next(
+            (
+                item
+                for item in self.pedidos_admin
+                if str(item.get("id")) == str(pedido_id)
+            ),
+            None,
+        )
+        if order is None:
+            self.erro_admin = "O pedido selecionado não está disponível."
+            yield rx.toast.error(self.erro_admin, position="top-right")
+            return
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                response = await client.patch(
+                    f"{ADMIN_API_BASE_URL}/pedidos/{pedido_id}",
+                    headers={"Authorization": f"Bearer {self.token.strip()}"},
+                    json={"status": status},
+                )
+                response.raise_for_status()
+            self.pedidos_admin = [
+                {**item, "status": status}
+                if str(item.get("id")) == str(pedido_id)
+                else item
+                for item in self.pedidos_admin
+            ]
+            yield rx.toast.success(
+                "Status do pedido atualizado!", position="top-right"
+            )
+        except httpx.HTTPError as error:
+            self.erro_admin = "Não foi possível atualizar o status do pedido."
+            print(f"Falha ao atualizar status do pedido: {error}")
+            yield rx.toast.error(self.erro_admin, position="top-right")

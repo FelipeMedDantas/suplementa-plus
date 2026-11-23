@@ -1,5 +1,6 @@
 import reflex as rx
 from state import (
+    AdminState,
     AccountState,
     AuthState,
     CheckoutState,
@@ -382,6 +383,16 @@ def acao_conta() -> rx.Component:
                     on_select=rx.redirect("/conta"),
                     color="#F4F4F4",
                     _hover={"background_color": "#292929"},
+                ),
+                rx.cond(
+                    AuthState.user_role == "admin",
+                    rx.menu.item(
+                        "Painel Admin",
+                        on_select=rx.redirect("/admin"),
+                        color="#FFB800",
+                        _hover={"background_color": "#292929"},
+                    ),
+                    rx.fragment(),
                 ),
                 rx.menu.item(
                     rx.hstack(
@@ -4206,6 +4217,939 @@ def pagina_conta() -> rx.Component:
     )
 
 
+def admin_metrica(titulo: str, valor: rx.Var, icone: str) -> rx.Component:
+    return rx.card(
+        rx.hstack(
+            rx.vstack(
+                rx.text(titulo, size="2", color="#A6A6A6"),
+                rx.heading(valor, size="6", color="#F4F4F4"),
+                align="start",
+                spacing="2",
+            ),
+            rx.icon(icone, color="#FFB800", size=22),
+            align="center",
+            justify="between",
+            width="100%",
+        ),
+        width="100%",
+        background_color="#1A1A1A",
+        border="1px solid #333333",
+        border_radius="12px",
+        padding="1rem",
+    )
+
+
+def linha_lista_produto_admin(
+    campo: str, item: rx.Var, indice: rx.Var
+) -> rx.Component:
+    return rx.hstack(
+        rx.input(
+            value=item,
+            on_change=lambda valor: AdminState.atualizar_item_lista_produto_admin(
+                campo, indice, valor
+            ),
+            placeholder="Informe um valor",
+            background_color="#111111",
+            color="#F4F4F4",
+            border="1px solid #383838",
+            width="100%",
+        ),
+        rx.button(
+            rx.icon("x", size=16),
+            on_click=AdminState.remover_item_lista_produto_admin(campo, indice),
+            aria_label="Remover item",
+            variant="ghost",
+            color="#FCA5A5",
+        ),
+        width="100%",
+        spacing="2",
+    )
+
+
+def botao_neutro_admin(texto: str, on_click) -> rx.Component:
+    return rx.button(
+        texto,
+        on_click=on_click,
+        background_color="#262626",
+        border="1px solid #3f3f46",
+        color="white",
+        _hover={"background_color": "#333333"},
+    )
+
+
+def botao_excluir_admin(texto: str, on_click, **props) -> rx.Component:
+    return rx.button(
+        texto,
+        on_click=on_click,
+        background_color="rgba(239, 68, 68, 0.12)",
+        border="1px solid rgba(239, 68, 68, 0.35)",
+        color="#f87171",
+        _hover={"background_color": "rgba(239, 68, 68, 0.22)"},
+        **props,
+    )
+
+
+def linha_variacao_admin(item: rx.Var, indice: rx.Var) -> rx.Component:
+    return rx.vstack(
+        rx.grid(
+            rx.input(
+                value=item["sabor"],
+                on_change=lambda valor: AdminState.atualizar_variacao_produto_admin(
+                    indice, "sabor", valor
+                ),
+                placeholder="Sabor",
+                background_color="#111111",
+                color="#F4F4F4",
+                border="1px solid #383838",
+                width="100%",
+            ),
+            rx.input(
+                value=item["tamanho"],
+                on_change=lambda valor: AdminState.atualizar_variacao_produto_admin(
+                    indice, "tamanho", valor
+                ),
+                placeholder="Tamanho",
+                background_color="#111111",
+                color="#F4F4F4",
+                border="1px solid #383838",
+                width="100%",
+            ),
+            rx.input(
+                value=item["preco"],
+                on_change=lambda valor: AdminState.atualizar_variacao_produto_admin(
+                    indice, "preco", valor
+                ),
+                placeholder="Preço",
+                type="number",
+                background_color="#111111",
+                color="#F4F4F4",
+                border="1px solid #383838",
+                width="100%",
+            ),
+            rx.input(
+                value=item["estoque"],
+                on_change=lambda valor: AdminState.atualizar_variacao_produto_admin(
+                    indice, "estoque", valor
+                ),
+                placeholder="Estoque",
+                type="number",
+                background_color="#111111",
+                color="#F4F4F4",
+                border="1px solid #383838",
+                width="100%",
+            ),
+            columns=rx.breakpoints(initial="1", sm="2"),
+            gap="2",
+            width="100%",
+        ),
+        rx.button(
+            "Remover variação",
+            on_click=AdminState.remover_item_lista_produto_admin(
+                "variacoes", indice
+            ),
+            variant="ghost",
+            color="#FCA5A5",
+            size="1",
+        ),
+        align="start",
+        spacing="3",
+        width="100%",
+        padding="3",
+        background_color="#141414",
+        border="1px solid #333333",
+        border_radius="8px",
+    )
+
+
+def formulario_produto_admin() -> rx.Component:
+    return rx.dialog.root(
+        rx.dialog.content(
+            rx.vstack(
+                rx.hstack(
+                    rx.heading(
+                        rx.cond(
+                            AdminState.produto_id_edicao != "",
+                            "Editar produto",
+                            "Novo produto",
+                        ),
+                        size="5",
+                        color="#F4F4F4",
+                    ),
+                    rx.spacer(),
+                    rx.button(
+                        rx.icon("x"),
+                        on_click=AdminState.fechar_modal_produto_admin,
+                        variant="ghost",
+                        color="#D0D0D0",
+                        aria_label="Fechar formulário de produto",
+                    ),
+                    width="100%",
+                    align="center",
+                ),
+                rx.grid(
+                    rx.input(
+                        value=AdminState.produto_nome,
+                        on_change=lambda value: AdminState.atualizar_campo_produto_admin(
+                            "nome", value
+                        ),
+                        placeholder="Nome do produto",
+                        background_color="#111111",
+                        color="#F4F4F4",
+                        border="1px solid #383838",
+                    ),
+                    rx.input(
+                        value=AdminState.produto_marca,
+                        on_change=lambda value: AdminState.atualizar_campo_produto_admin(
+                            "marca", value
+                        ),
+                        placeholder="Marca",
+                        background_color="#111111",
+                        color="#F4F4F4",
+                        border="1px solid #383838",
+                    ),
+                    rx.select.root(
+                        rx.select.trigger(
+                            placeholder="Categoria",
+                            background_color="#111111",
+                            color="#F4F4F4",
+                            width="100%",
+                        ),
+                        rx.select.content(
+                            rx.foreach(
+                                AdminState.categorias_admin,
+                                lambda category: rx.select.item(
+                                    category["nome"],
+                                    value=category["id"].to_string(),
+                                ),
+                            ),
+                            background_color="#1A1A1A",
+                            position="popper",
+                            z_index="9999",
+                        ),
+                        value=AdminState.produto_categoria_id,
+                        on_change=lambda value: AdminState.atualizar_campo_produto_admin(
+                            "categoria_id", value
+                        ),
+                        width="100%",
+                    ),
+                    rx.input(
+                        value=AdminState.produto_preco_base,
+                        on_change=lambda value: AdminState.atualizar_campo_produto_admin(
+                            "preco_base", value
+                        ),
+                        placeholder="Preço base",
+                        type="text",
+                        input_mode="decimal",
+                        background_color="#111111",
+                        color="#F4F4F4",
+                        border="1px solid #383838",
+                    ),
+                    rx.input(
+                        value=AdminState.produto_estoque,
+                        on_change=lambda value: AdminState.atualizar_campo_produto_admin(
+                            "estoque", value
+                        ),
+                        placeholder="Estoque",
+                        type="number",
+                        min="0",
+                        background_color="#111111",
+                        color="#F4F4F4",
+                        border="1px solid #383838",
+                    ),
+                    rx.input(
+                        value=AdminState.produto_imagem_url,
+                        on_change=lambda value: AdminState.atualizar_campo_produto_admin(
+                            "imagem_url", value
+                        ),
+                        placeholder="URL da imagem principal",
+                        background_color="#111111",
+                        color="#F4F4F4",
+                        border="1px solid #383838",
+                    ),
+                    columns=rx.breakpoints(initial="1", md="2"),
+                    gap="14px",
+                    width="100%",
+                ),
+                rx.text_area(
+                    value=AdminState.produto_descricao,
+                    on_change=lambda value: AdminState.atualizar_campo_produto_admin(
+                        "descricao", value
+                    ),
+                    placeholder="Descrição",
+                    width="100%",
+                    background_color="#111111",
+                    color="#F4F4F4",
+                    border="1px solid #383838",
+                ),
+                rx.checkbox(
+                    text="Produto em destaque",
+                    checked=AdminState.produto_destaque,
+                    on_change=AdminState.alternar_destaque_formulario_admin,
+                    color="#F4F4F4",
+                    accent_color="#FFB800",
+                ),
+                rx.vstack(
+                    rx.hstack(
+                        rx.text("Objetivos", color="#F4F4F4", weight="bold"),
+                        botao_neutro_admin(
+                            "Adicionar",
+                            AdminState.adicionar_campo_lista_produto_admin(
+                                "objetivos"
+                            ),
+                        ),
+                        justify="between",
+                        width="100%",
+                    ),
+                    rx.foreach(
+                        AdminState.produto_objetivo_tags,
+                        lambda item, index: linha_lista_produto_admin(
+                            "objetivos", item, index
+                        ),
+                    ),
+                    width="100%",
+                    align="start",
+                    spacing="3",
+                ),
+                rx.vstack(
+                    rx.hstack(
+                        rx.text("Variações", color="#F4F4F4", weight="bold"),
+                        botao_neutro_admin(
+                            "Adicionar variação",
+                            AdminState.adicionar_campo_lista_produto_admin(
+                                "variacoes"
+                            ),
+                        ),
+                        justify="between",
+                        width="100%",
+                    ),
+                    rx.foreach(AdminState.produto_variacoes, linha_variacao_admin),
+                    width="100%",
+                    align="start",
+                    spacing="3",
+                ),
+                rx.vstack(
+                    rx.hstack(
+                        rx.text("Alertas de restrição", color="#F4F4F4", weight="bold"),
+                        botao_neutro_admin(
+                            "Adicionar alerta",
+                            AdminState.adicionar_campo_lista_produto_admin(
+                                "alertas"
+                            ),
+                        ),
+                        justify="between",
+                        width="100%",
+                    ),
+                    rx.foreach(
+                        AdminState.produto_alertas,
+                        lambda item, index: linha_lista_produto_admin(
+                            "alertas", item, index
+                        ),
+                    ),
+                    width="100%",
+                    align="start",
+                    spacing="3",
+                ),
+                rx.vstack(
+                    rx.hstack(
+                        rx.text("Imagens extras", color="#F4F4F4", weight="bold"),
+                        botao_neutro_admin(
+                            "Adicionar imagem",
+                            AdminState.adicionar_campo_lista_produto_admin(
+                                "imagens"
+                            ),
+                        ),
+                        justify="between",
+                        width="100%",
+                    ),
+                    rx.foreach(
+                        AdminState.produto_imagens_extras,
+                        lambda item, index: linha_lista_produto_admin(
+                            "imagens", item, index
+                        ),
+                    ),
+                    width="100%",
+                    align="start",
+                    spacing="3",
+                ),
+                rx.cond(
+                    AdminState.erro_admin != "",
+                    rx.text(AdminState.erro_admin, color="#FCA5A5", size="2"),
+                    rx.fragment(),
+                ),
+                rx.hstack(
+                    botao_neutro_admin(
+                        "Cancelar",
+                        AdminState.fechar_modal_produto_admin,
+                    ),
+                    rx.button(
+                        rx.cond(AdminState.salvando_admin, "Salvando...", "Salvar produto"),
+                        on_click=AdminState.salvar_produto_admin,
+                        disabled=AdminState.salvando_admin,
+                        background_color="#F59E0B",
+                        color="#111111",
+                        font_weight="bold",
+                    ),
+                    justify="end",
+                    width="100%",
+                ),
+                align="start",
+                spacing="4",
+                width="100%",
+                max_height="80vh",
+                overflow_y="auto",
+                overflow_x="hidden",
+            ),
+            background_color="#1A1A1A",
+            border="1px solid #383838",
+            width="min(900px, calc(100vw - 2rem))",
+            padding="24px",
+        ),
+        open=AdminState.modal_produto_aberto,
+        on_open_change=AdminState.atualizar_modal_produto_admin,
+    )
+
+
+def formulario_categoria_admin() -> rx.Component:
+    return rx.dialog.root(
+        rx.dialog.content(
+            rx.vstack(
+                rx.heading(
+                    rx.cond(
+                        AdminState.categoria_id_edicao != "",
+                        "Editar categoria",
+                        "Nova categoria",
+                    ),
+                    color="#F4F4F4",
+                ),
+                rx.input(
+                    value=AdminState.categoria_nome,
+                    on_change=lambda value: AdminState.atualizar_campo_categoria_admin(
+                        "nome", value
+                    ),
+                    placeholder="Nome",
+                    background_color="#111111",
+                    color="#F4F4F4",
+                ),
+                rx.text_area(
+                    value=AdminState.categoria_descricao,
+                    on_change=lambda value: AdminState.atualizar_campo_categoria_admin(
+                        "descricao", value
+                    ),
+                    placeholder="Descrição",
+                    background_color="#111111",
+                    color="#F4F4F4",
+                ),
+                rx.button(
+                    "Salvar categoria",
+                    on_click=AdminState.salvar_categoria_admin,
+                    background_color="#FFB800",
+                    color="#111111",
+                    width="100%",
+                ),
+                align="start",
+                spacing="3",
+                width="100%",
+            ),
+            background_color="#1A1A1A",
+        ),
+        open=AdminState.modal_categoria_aberto,
+        on_open_change=AdminState.atualizar_modal_categoria_admin,
+    )
+
+
+def card_produto_admin(product: rx.Var) -> rx.Component:
+    return rx.card(
+        rx.vstack(
+            rx.hstack(
+                rx.box(
+                    rx.cond(
+                        product["imagem_url"] != "",
+                        rx.image(
+                            src=product["imagem_url"],
+                            alt=product["Nome"],
+                            width="100%",
+                            height="100%",
+                            object_fit="contain",
+                        ),
+                        rx.center(
+                            rx.icon("image", size=22, color="#737373"),
+                            rx.text("Sem imagem", size="1", color="#737373"),
+                            direction="column",
+                            spacing="1",
+                            width="100%",
+                            height="100%",
+                        ),
+                    ),
+                    width="76px",
+                    height="76px",
+                    min_width="76px",
+                    background_color="white",
+                    padding="4px",
+                    border_radius="10px",
+                    overflow="hidden",
+                    display="flex",
+                    align_items="center",
+                    justify_content="center",
+                ),
+                rx.vstack(
+                    rx.text(product["Nome"], weight="bold", color="#F4F4F4"),
+                    rx.text(
+                        product["marca"],
+                        " • ",
+                        product["categoria_nome"],
+                        size="2",
+                        color="#A6A6A6",
+                    ),
+                    rx.text(
+                        "Estoque: ",
+                        product["estoque"],
+                        size="2",
+                        color="#D0D0D0",
+                    ),
+                    align="start",
+                    spacing="1",
+                    flex="1",
+                    min_width="0",
+                ),
+                rx.checkbox(
+                    text="Destaque",
+                    checked=product["destaque"],
+                    on_change=lambda _: AdminState.alternar_destaque_produto_admin(
+                        product["id"].to_string()
+                    ),
+                    color="#F4F4F4",
+                    accent_color="#FFB800",
+                ),
+                align="center",
+                width="100%",
+                spacing="3",
+            ),
+            rx.hstack(
+                botao_neutro_admin(
+                    "Editar",
+                    AdminState.editar_produto_admin(
+                        product["id"].to_string()
+                    ),
+                ),
+                botao_excluir_admin(
+                    "Excluir",
+                    AdminState.solicitar_exclusao_admin(
+                        "produto", product["id"].to_string()
+                    ),
+                ),
+                spacing="3",
+                width="100%",
+            ),
+            spacing="4",
+            width="100%",
+        ),
+        width="100%",
+        background_color="#1A1A1A",
+        border="1px solid #333333",
+        padding="18px",
+    )
+
+
+def card_categoria_admin(category: rx.Var) -> rx.Component:
+    return rx.card(
+        rx.hstack(
+            rx.vstack(
+                rx.text(category["nome"], weight="bold", color="#F4F4F4"),
+                rx.text(category["descricao"], size="2", color="#A6A6A6"),
+                align="start",
+                min_width="0",
+                flex="1",
+            ),
+            botao_neutro_admin(
+                "Editar",
+                AdminState.editar_categoria_admin(
+                    category["id"].to_string()
+                ),
+            ),
+            botao_excluir_admin(
+                rx.icon("trash-2"),
+                AdminState.solicitar_exclusao_admin(
+                    "categoria", category["id"].to_string()
+                ),
+                aria_label="Excluir categoria",
+            ),
+            align="center",
+            width="100%",
+            spacing="3",
+        ),
+        width="100%",
+        background_color="#1A1A1A",
+        border="1px solid #333333",
+        padding="18px",
+    )
+
+
+def card_pedido_admin(order: rx.Var) -> rx.Component:
+    return rx.card(
+        rx.vstack(
+            rx.hstack(
+                rx.vstack(
+                    rx.text(
+                        "Pedido #",
+                        order["id"],
+                        weight="bold",
+                        color="#F4F4F4",
+                    ),
+                    rx.text(order["user_nome"], size="2", color="#D0D0D0"),
+                    rx.text(order["user_email"], size="2", color="#A6A6A6"),
+                    align="start",
+                    spacing="1",
+                    min_width="0",
+                ),
+                rx.spacer(),
+                rx.vstack(
+                    rx.text("R$ ", order["total"], color="#FFB800"),
+                    rx.text(order["forma_pagamento"], size="2", color="#D0D0D0"),
+                    align="end",
+                ),
+                justify="between",
+                align="center",
+                width="100%",
+            ),
+            rx.text("Endereço: ", order["endereco_resumo"], color="#A6A6A6"),
+            rx.text("Itens: ", order["itens_admin_resumo"], color="#D0D0D0"),
+            rx.select.root(
+                rx.select.trigger(
+                    placeholder="Status do pedido",
+                    background_color="#111111",
+                    color="#F4F4F4",
+                    width="100%",
+                ),
+                rx.select.content(
+                    *[
+                        rx.select.item(status, value=status)
+                        for status in (
+                            "Aguardando Pagamento",
+                            "Pago",
+                            "Em Separação",
+                            "Enviado",
+                            "Entregue",
+                            "Cancelado",
+                        )
+                    ],
+                    background_color="#1A1A1A",
+                ),
+                value=order["status"],
+                on_change=lambda status: AdminState.atualizar_status_pedido_admin(
+                    order["id"].to_string(), status
+                ),
+                width="100%",
+            ),
+            align="start",
+            spacing="3",
+            width="100%",
+        ),
+        width="100%",
+        background_color="#1A1A1A",
+        border="1px solid #333333",
+        padding="18px",
+    )
+
+
+def painel_admin_conteudo() -> rx.Component:
+    return rx.vstack(
+        rx.hstack(
+            rx.vstack(
+                rx.heading("Painel Administrativo", size="7", color="#F4F4F4"),
+                rx.text("Gestão do catálogo e dos pedidos.", color="#A6A6A6"),
+                align="start",
+                spacing="1",
+            ),
+            rx.spacer(),
+            rx.link("Voltar à loja", href="/", color="#FFB800"),
+            justify="between",
+            align="center",
+            width="100%",
+            flex_wrap="wrap",
+        ),
+        rx.grid(
+            admin_metrica(
+                "Total de Produtos",
+                AdminState.total_produtos_admin.to_string(),
+                "package",
+            ),
+            admin_metrica(
+                "Estoque Baixo/Zerado",
+                AdminState.estoque_baixo_admin.to_string(),
+                "triangle-alert",
+            ),
+            admin_metrica(
+                "Total de Pedidos",
+                AdminState.total_pedidos_admin.to_string(),
+                "shopping-bag",
+            ),
+            admin_metrica(
+                "Faturamento Total",
+                AdminState.faturamento_total_formatado,
+                "banknote",
+            ),
+            columns=rx.breakpoints(initial="1", sm="2", xl="4"),
+            spacing="4",
+            width="100%",
+        ),
+        rx.cond(
+            AdminState.erro_admin != "",
+            rx.callout(
+                AdminState.erro_admin,
+                icon="triangle-alert",
+                color_scheme="red",
+                width="100%",
+            ),
+            rx.fragment(),
+        ),
+        rx.tabs.root(
+            rx.tabs.list(
+                rx.tabs.trigger("Produtos", value="produtos"),
+                rx.tabs.trigger("Categorias", value="categorias"),
+                rx.tabs.trigger("Pedidos", value="pedidos"),
+                background_color="#151515",
+            ),
+            rx.tabs.content(
+                rx.vstack(
+                    rx.input(
+                        value=AdminState.busca_admin,
+                        on_change=AdminState.atualizar_busca_admin,
+                        placeholder="Buscar produtos...",
+                        background_color="#111111",
+                        color="#F4F4F4",
+                        width="100%",
+                    ),
+                    rx.hstack(
+                        rx.select.root(
+                            rx.select.trigger(
+                                placeholder="Todas as categorias",
+                                background_color="#111111",
+                                color="#F4F4F4",
+                            ),
+                            rx.select.content(
+                                rx.select.item(
+                                    "Todas as categorias", value="todas"
+                                ),
+                                rx.foreach(
+                                    AdminState.categorias_admin,
+                                    lambda category: rx.select.item(
+                                        category["nome"],
+                                        value=category["id"].to_string(),
+                                    ),
+                                ),
+                                background_color="#1A1A1A",
+                            ),
+                            value=rx.cond(
+                                AdminState.filtro_categoria_admin != "",
+                                AdminState.filtro_categoria_admin,
+                                "todas",
+                            ),
+                            on_change=AdminState.atualizar_filtro_categoria_admin,
+                            width="100%",
+                        ),
+                        rx.button(
+                            "Novo produto",
+                            on_click=AdminState.novo_produto_admin,
+                            background_color="#FFB800",
+                            color="#111111",
+                            font_weight="bold",
+                            flex_shrink="0",
+                        ),
+                        width="100%",
+                        flex_wrap="wrap",
+                        spacing="3",
+                    ),
+                    rx.cond(
+                        AdminState.carregando_admin,
+                        rx.center(rx.spinner(color="#FFB800"), width="100%"),
+                        rx.cond(
+                            AdminState.produtos_filtrados_admin.length() == 0,
+                            rx.center(
+                                rx.text("Nenhum produto encontrado.", color="#A6A6A6"),
+                                width="100%",
+                                padding="2rem",
+                            ),
+                            rx.grid(
+                                rx.foreach(
+                                    AdminState.produtos_filtrados_admin,
+                                    card_produto_admin,
+                                ),
+                                columns=rx.breakpoints(initial="1", md="2"),
+                                gap="16px",
+                                width="100%",
+                            ),
+                        ),
+                    ),
+                    align="start",
+                    spacing="4",
+                    width="100%",
+                    padding_top="16px",
+                ),
+                value="produtos",
+                width="100%",
+                padding_top="16px",
+            ),
+            rx.tabs.content(
+                rx.vstack(
+                    rx.button(
+                        "Nova categoria",
+                        on_click=AdminState.nova_categoria_admin,
+                        background_color="#FFB800",
+                        color="#111111",
+                    ),
+                    rx.cond(
+                        AdminState.categorias_admin.length() == 0,
+                        rx.center(
+                            rx.text("Nenhuma categoria cadastrada.", color="#A6A6A6"),
+                            width="100%",
+                            padding="2rem",
+                        ),
+                        rx.grid(
+                            rx.foreach(
+                                AdminState.categorias_admin,
+                                card_categoria_admin,
+                            ),
+                            columns=rx.breakpoints(initial="1", md="2"),
+                            gap="16px",
+                            width="100%",
+                        ),
+                    ),
+                    align="start",
+                    spacing="4",
+                    width="100%",
+                    padding_top="16px",
+                ),
+                value="categorias",
+                width="100%",
+                padding_top="16px",
+            ),
+            rx.tabs.content(
+                rx.vstack(
+                    rx.select.root(
+                        rx.select.trigger(
+                            placeholder="Todos os status",
+                            background_color="#111111",
+                            color="#F4F4F4",
+                        ),
+                        rx.select.content(
+                            rx.select.item("Todos os status", value="todos"),
+                            *[
+                                rx.select.item(status, value=status)
+                                for status in (
+                                    "Aguardando Pagamento",
+                                    "Pago",
+                                    "Em Separação",
+                                    "Enviado",
+                                    "Entregue",
+                                    "Cancelado",
+                                )
+                            ],
+                            background_color="#1A1A1A",
+                        ),
+                        value=rx.cond(
+                            AdminState.filtro_status_pedido != "",
+                            AdminState.filtro_status_pedido,
+                            "todos",
+                        ),
+                        on_change=AdminState.atualizar_filtro_status_pedido,
+                        width="100%",
+                        max_width="320px",
+                    ),
+                    rx.cond(
+                        AdminState.pedidos_filtrados_admin.length() == 0,
+                        rx.center(
+                            rx.text("Nenhum pedido encontrado.", color="#A6A6A6"),
+                            width="100%",
+                            padding="2rem",
+                        ),
+                        rx.vstack(
+                            rx.foreach(
+                                AdminState.pedidos_filtrados_admin,
+                                card_pedido_admin,
+                            ),
+                            width="100%",
+                            spacing="4",
+                        ),
+                    ),
+                    align="start",
+                    spacing="4",
+                    width="100%",
+                    padding_top="16px",
+                ),
+                value="pedidos",
+                width="100%",
+                padding_top="16px",
+            ),
+            default_value="produtos",
+            width="100%",
+        ),
+        formulario_produto_admin(),
+        formulario_categoria_admin(),
+        rx.alert_dialog.root(
+            rx.alert_dialog.content(
+                rx.alert_dialog.title("Confirmar exclusão?", color="#F4F4F4"),
+                rx.alert_dialog.description(
+                    "Esta ação não pode ser desfeita.",
+                    color="#D0D0D0",
+                ),
+                rx.hstack(
+                    rx.alert_dialog.cancel(
+                        rx.button(
+                            "Cancelar",
+                            on_click=AdminState.cancelar_exclusao_admin,
+                            variant="soft",
+                            color="#D0D0D0",
+                        ),
+                    ),
+                    rx.button(
+                        "Excluir",
+                        on_click=AdminState.confirmar_exclusao_admin,
+                        background_color="#B91C1C",
+                        color="#FFFFFF",
+                    ),
+                    justify="end",
+                    width="100%",
+                    padding_top="3",
+                ),
+                background_color="#1A1A1A",
+            ),
+            open=AdminState.confirmacao_exclusao_aberta,
+            on_open_change=AdminState.atualizar_confirmacao_exclusao_admin,
+        ),
+        align="start",
+        spacing="6",
+        width="100%",
+    )
+
+
+def pagina_admin() -> rx.Component:
+    return rx.box(
+        rx.cond(
+            AdminState.is_admin,
+            rx.box(
+                cabecalho_loja(),
+                rx.box(
+                    painel_admin_conteudo(),
+                    width="100%",
+                    max_width="1600px",
+                    margin_x="auto",
+                    padding_y="2rem",
+                    padding_x=["1rem", "1.5rem", "2rem"],
+                ),
+            ),
+            rx.center(
+                rx.text("Redirecionando...", color="#A6A6A6"),
+                min_height="100vh",
+                width="100%",
+            ),
+        ),
+        min_height="100vh",
+        width="100%",
+        background_color="#0A0A0A",
+        color="#F4F4F4",
+    )
+
+
 app = rx.App(stylesheets=["/storefront.css"])
 app.add_page(index, title="Suplementa+ | E-commerce")
 app.add_page(
@@ -4242,4 +5186,10 @@ app.add_page(
         AccountState.carregar_enderecos,
         AccountState.carregar_pedidos,
     ],
+)
+app.add_page(
+    pagina_admin,
+    route="/admin",
+    title="Suplementa+ | Painel Admin",
+    on_load=[AdminState.inicializar_painel_admin],
 )

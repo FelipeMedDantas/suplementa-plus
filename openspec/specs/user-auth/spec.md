@@ -11,7 +11,7 @@ O sistema MUST autenticar credenciais por meio do endpoint Xano de login e dispo
 
 #### Scenario: Login com credenciais válidas
 - **WHEN** o utilizador envia um e-mail e uma senha aceites pelo Xano
-- **THEN** o sistema guarda o token de autenticação, carrega e-mail, nome e role retornados quando disponíveis, e limpa a senha do estado
+- **THEN** o sistema guarda o token de autenticação, carrega e-mail, nome e role (`admin` ou `user`) retornados quando disponíveis, e limpa a senha do estado
 
 #### Scenario: Login rejeitado pelo Xano
 - **WHEN** o Xano rejeita as credenciais ou a resposta não contém um token válido
@@ -22,7 +22,7 @@ O sistema MUST autenticar credenciais por meio do endpoint Xano de login e dispo
 - **THEN** o sistema informa a falha em `auth_error` sem expor detalhes sensíveis da senha
 
 ### Requirement: Criar conta de cliente
-O sistema MUST enviar os dados de cadastro ao endpoint Xano e criar novas contas com role `cliente`.
+O sistema MUST enviar os dados de cadastro ao endpoint Xano e criar novas contas com role `user`.
 
 #### Scenario: Cadastro aceite
 - **WHEN** o utilizador envia e-mail e senha válidos e o Xano aceita o cadastro
@@ -48,7 +48,7 @@ O sistema MUST validar o token no endpoint Xano `/auth/me` e atualizar os dados 
 
 #### Scenario: Sessão válida
 - **WHEN** o endpoint `/auth/me` aceita o token e retorna os dados do utilizador
-- **THEN** o sistema atualiza e-mail, nome e role (`cliente` ou `admin`) conforme os dados válidos retornados
+- **THEN** o sistema atualiza e-mail, nome e role (`admin` ou `user`) conforme os dados válidos retornados
 
 #### Scenario: Token expirado ou inválido
 - **WHEN** o endpoint `/auth/me` retorna HTTP 401 ou 403
@@ -127,7 +127,7 @@ O cabeçalho MUST exibir ações diferentes conforme a sessão autenticada do ut
 
 #### Scenario: Abrir opções da conta
 - **WHEN** o utilizador autenticado seleciona o nome no cabeçalho
-- **THEN** um menu flutuante escuro apresenta a opção “Sair”
+- **THEN** um menu flutuante escuro apresenta a opção “Sair”, e apresenta “Painel Admin” apontando para `/admin` somente se a role for `admin`
 
 #### Scenario: Terminar sessão pelo menu da conta
 - **WHEN** o utilizador seleciona “Sair” no menu da conta

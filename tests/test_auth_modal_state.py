@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from state import AuthState
+from state import AuthState, _auth_role
 
 
 class AuthModalStateTests(unittest.TestCase):
@@ -27,7 +27,7 @@ class AuthModalStateTests(unittest.TestCase):
                 "user": {
                     "email": "ana@example.com",
                     "name": "Ana",
-                    "role": "cliente",
+                    "role": "user",
                 },
             },
         )
@@ -40,6 +40,80 @@ class AuthModalStateTests(unittest.TestCase):
         self.assertFalse(state.show_modal)
         self.assertEqual(state.password, "")
         self.assertEqual(state.nome, "Ana")
+        self.assertEqual(state.role, "user")
+
+    def test_login_preserves_admin_role_from_xano(self):
+        state = SimpleNamespace(
+            auth_error="",
+            auth_message="",
+            email="admin@example.com",
+            password="secret",
+            confirm_password="",
+            token="",
+            nome="",
+            role="",
+            show_modal=True,
+            is_login_view=True,
+        )
+        response = SimpleNamespace(
+            ok=True,
+            status_code=200,
+            json=lambda: {
+                "authToken": "admin-token",
+                "user": {
+                    "email": "admin@example.com",
+                    "role": "admin",
+                },
+            },
+        )
+
+        with patch("state.requests.post", return_value=response):
+            list(AuthState.login.fn(state))
+
+        self.assertEqual(state.role, "admin")
+
+    def test_unknown_role_is_not_authorized(self):
+        self.assertEqual(_auth_role({"role": "cliente"}), "")
+        self.assertEqual(_auth_role({"role": "owner"}), "")
+        self.assertEqual(_auth_role({"role": None}), "")
+        self.assertEqual(
+            AuthState.user_role.fget(SimpleNamespace(role="admin")),
+            "admin",
+        )
+
+    def test_session_loads_role_from_auth_me(self):
+        state = SimpleNamespace(
+            auth_error="",
+            auth_message="",
+            token="valid-token",
+            user_id="",
+            email="old@example.com",
+            nome="",
+            role="",
+        )
+        response = SimpleNamespace(
+            status_code=200,
+            ok=True,
+            json=lambda: {
+                "user": {
+                    "id": 5,
+                    "email": "admin@example.com",
+                    "name": "Admin",
+                    "role": "admin",
+                }
+            },
+        )
+
+        with patch("state.requests.get", return_value=response) as get:
+            AuthState.check_session.fn(state)
+
+        self.assertEqual(state.role, "admin")
+        self.assertEqual(state.nome, "Admin")
+        self.assertEqual(state.email, "admin@example.com")
+        self.assertEqual(
+            get.call_args.kwargs["headers"],
+            {"Authorization": "Bearer valid-token"},
+        )
 
     def test_login_without_valid_token_does_not_yield_success_toast(self):
         state = SimpleNamespace(
@@ -123,7 +197,7 @@ class AuthModalStateTests(unittest.TestCase):
         post.assert_not_called()
         self.assertEqual(state.auth_error, "Informe seu nome para criar a conta.")
 
-    def test_signup_sends_name_and_customer_role(self):
+    def test_signup_sends_name_and_user_role(self):
         state = SimpleNamespace(
             nome=" Ana ",
             email=" ana@example.com ",
@@ -144,7 +218,7 @@ class AuthModalStateTests(unittest.TestCase):
                 "name": "Ana",
                 "email": "ana@example.com",
                 "password": "secret",
-                "role": "cliente",
+                "role": "user",
             },
         )
         self.assertEqual(state.password, "")
