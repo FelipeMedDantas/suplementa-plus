@@ -1,120 +1,138 @@
-# Suplementa+
+## 1. Apresentação
 
-Plataforma web full-stack para descoberta, recomendação e compra de suplementos alimentares. O Suplementa+ reúne catálogo, recomendações orientadas pelos objetivos e orçamento do cliente, checkout e gestão administrativa em uma aplicação Python/Reflex integrada a uma API REST no Xano.
+**Suplementa+** é um aplicativo web para pesquisar, comparar e comprar suplementos esportivos e nutricionais. Ele reúne em uma única experiência a consulta ao catálogo, a recomendação por objetivo e orçamento, o cálculo de frete e a finalização da compra.
 
-## Visão geral
+O aplicativo resolve a fragmentação entre encontrar suplementos, comparar opções adequadas ao objetivo e ao valor disponível, estimar a entrega e concluir o pedido. É destinado a consumidores de suplementos esportivos ou nutricionais e a gestores de lojas online que precisam manter o catálogo e acompanhar pedidos.
 
-Consumidores encontram suplementos por categoria, consultam detalhes e variações, recebem recomendações, calculam frete e podem concluir pedidos. Clientes autenticados também gerenciam endereços e acompanham seus pedidos. Administradores mantêm produtos e categorias e atualizam o andamento dos pedidos.
+## 2. Acesso ao aplicativo
 
-O fluxo busca resolver a fragmentação entre pesquisa de produtos, comparação de opções e compra, mantendo os dados e as operações de negócio no backend Xano. A recomendação deve respeitar o limite de orçamento informado pelo usuário.
-
-## Stack tecnológica
-
-| Tecnologia | Responsabilidade |
-|---|---|
-| Python | Estados, regras de interface e integração HTTP |
-| Reflex | Aplicação web reativa, componentes, rotas e eventos |
-| Xano | Backend as a Service, persistência e API REST da aplicação |
-| ViaCEP | Consulta de endereço a partir do CEP |
-| Asaas | Processamento de pagamento acionado pelo backend Xano |
-| OpenSpec | Especificação de requisitos e mudanças orientadas a capacidades |
-| pytest | Testes automatizados dos estados e fluxos |
-
-O código Python chama o Xano e o ViaCEP; não foi identificada uma chamada direta ao SDK/API do Asaas no app. A cobrança é solicitada por meio de `POST /pedidos/cobrar`, e a integração com o Asaas e suas credenciais ficam no lado do Xano.
-
-## Arquitetura e estrutura
-
-```text
-.
-├── projeto_suplementos/
-│   ├── projeto_suplementos.py  # Páginas, componentes e rotas Reflex
-│   └── assets/                 # Recursos estáticos da interface
-├── state.py                    # Estados Reflex, regras e chamadas às APIs
-├── rxconfig.py                 # Configuração do projeto Reflex
-├── requirements.txt            # Dependências Python
-├── tests/                      # Testes pytest dos estados e fluxos
-├── docs/                       # Documentação funcional e técnica
-└── openspec/
-    ├── specs/                  # Especificações vigentes por capacidade
-    └── changes/                # Propostas, tarefas e histórico de mudanças
-```
-
-### Estados principais
-
-Os estados são definidos em [`state.py`](./state.py). A hierarquia compartilha dados e comportamentos entre os fluxos:
-
-- **`ProductState`**: catálogo, filtros, busca, carrinho e recomendações.
-- **`ProductDetailState`**: carregamento do detalhe, galeria, variações, estoque e frete; herda de `ProductState`.
-- **`AuthState`**: autenticação, perfil e papel do usuário; herda de `ProductState`.
-- **`CheckoutState`**: endereço, validação do CEP e criação/cobrança do pedido; herda de `AuthState`.
-- **`AccountState`**: endereços e dados do painel do cliente; herda de `AuthState`.
-- **`AdminState`**: gestão de produtos, categorias, pedidos e métricas; herda de `AuthState`.
-
-Não há uma classe separada chamada `CartState`: o carrinho faz parte de `ProductState`.
-
-As páginas estão em [`projeto_suplementos/projeto_suplementos.py`](./projeto_suplementos/projeto_suplementos.py). As rotas registradas incluem:
-
-| Rota | Conteúdo |
-|---|---|
-| `/` | Página inicial e vitrine |
-| `/produtos` | Catálogo |
-| `/produto/[id]` | Detalhe de produto |
-| `/carrinho` | Itens e resumo do carrinho |
-| `/checkout` | Finalização da compra |
-| `/conta` | Conta e endereços do cliente |
-| `/admin` | Painel administrativo |
-
-As capacidades e seus requisitos funcionais estão descritos em [`openspec/specs/`](./openspec/specs/). O arquivo [`docs/schema.sql`](./docs/schema.sql) é uma referência legada e não deve ser interpretado como o schema em execução no Xano.
-
-## Funcionalidades por perfil
-
-### Visitante e cliente (`user`)
-
-- Navegar e filtrar o catálogo, consultar produtos, variações, estoque e alertas.
-- Usar o assistente de recomendações conforme objetivos e orçamento.
-- Adicionar itens ao carrinho, consultar frete pelo CEP e iniciar o checkout.
-- Criar conta, entrar e consultar o perfil autenticado.
-- Gerenciar endereços salvos e consultar pedidos.
-- Solicitar cobrança por Pix ou cartão pelo fluxo de pagamento disponibilizado pelo backend.
-
-Algumas ações, como checkout, endereços e pedidos, exigem autenticação.
-
-### Administrador (`admin`)
-
-- Acessar o painel administrativo mediante verificação do papel `admin`.
-- Consultar métricas, buscar produtos e manter produtos, categorias e seus dados associados.
-- Consultar pedidos e atualizar seus status.
-
-O estado da aplicação envia Bearer Token nas operações autenticadas e verifica o papel do usuário para a interface administrativa. As regras de autorização/precondition do lado do Xano devem também ser configuradas e verificadas no workspace Xano.
-
-## Instalação e execução local
-
-Pré-requisitos: Python compatível com a versão de Reflex declarada no projeto e acesso aos serviços Xano/ViaCEP necessários para os fluxos integrados.
-
-No macOS/Linux, a partir da raiz do repositório:
+Na raiz do projeto, crie e ative o ambiente virtual, instale as dependências e inicie a aplicação:
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
+pip install -r requirements.txt
 reflex run
 ```
 
-Não execute `reflex init` em um projeto já configurado. O comando `reflex run` inicia a aplicação Reflex; o terminal informa o endereço local.
+Com o servidor em execução, acesse [http://localhost:3000](http://localhost:3000) no navegador. A persistência de dados, a autenticação e a cobrança integrada ao Asaas estão conectadas ao backend REST no Xano. Não é necessário configurar chaves sensíveis localmente para usar a aplicação.
 
-### Configuração de serviços e variáveis
-
-No estado atual do código, não há leitura de arquivo `.env` nem de variáveis de ambiente para configurar os serviços. Portanto, criar um `.env` não altera os endpoints usados pelo app. A URL base do Xano e a URL do ViaCEP estão definidas em `state.py`; para apontar o projeto a outro ambiente Xano, é necessário alterar a configuração correspondente no código.
-
-Não há chave do Asaas a configurar no cliente Python: o app solicita a cobrança ao Xano, e credenciais de pagamento devem permanecer configuradas e protegidas no backend. Não inclua tokens, senhas ou chaves reais no repositório.
-
-## Testes automatizados
-
-Com o ambiente virtual ativado, execute a suíte:
+Para validar a aplicação com os testes automatizados, execute:
 
 ```bash
 PYTHONPATH=. python -m pytest -q
 ```
 
-Os testes cobrem autenticação, catálogo, recomendações, detalhes de produto, checkout, proteção de rotas, pedidos e estado administrativo. O catálogo de suítes está resumido em [`docs/DOCUMENTACAO_TECNICA.md`](./docs/DOCUMENTACAO_TECNICA.md#estrategia-de-testes).
+Consulte a [Documentação Técnica](./docs/DOCUMENTACAO_TECNICA.md) para detalhes complementares sobre implementação e testes.
+
+## 3. Perfis de usuários
+
+| Rota | Visitante não autenticado | Cliente (`user`) | Administrador (`admin`) |
+|---|---|---|---|
+| `/` | Acessa a vitrine e a busca. | Acessa a vitrine e a busca. | Acessa a vitrine e a busca. |
+| `/produtos` | Consulta, busca e filtra o catálogo. | Consulta, busca e filtra o catálogo. | Consulta, busca e filtra o catálogo. |
+| `/produto/[id]` | Consulta descrição, preço, estoque, variações e alertas; calcula frete. | Mesmas ações do visitante. | Mesmas ações do visitante. |
+| `/carrinho` | Adiciona e revisa itens; ao tentar finalizar, precisa entrar ou criar conta. | Revisa itens e inicia o checkout. | Revisa itens e inicia o checkout. |
+| `/checkout` | Precisa autenticar-se para concluir uma compra. | Informa ou seleciona endereço e solicita a cobrança. | Pode usar o fluxo de compra autenticado. |
+| `/conta` | Precisa autenticar-se. | Gerencia endereços e consulta pedidos. | A rota é destinada ao gerenciamento da conta e aos pedidos do usuário autenticado. |
+| `/admin` | Sem acesso; é solicitado o login. | Sem permissão administrativa. | Gerencia catálogo, categorias e pedidos. |
+
+Visitantes podem explorar os produtos e preparar o carrinho. A autenticação libera as jornadas de checkout e conta; o acesso ao painel administrativo exige uma conta autenticada com o perfil `admin`.
+
+## 4. Funcionalidades
+
+### Loja & Experiência do Cliente
+
+- **Vitrine e catálogo:** visualização de produtos, busca por texto e filtros por categoria.
+- **Assistente de recomendação:** seleção de objetivo, orçamento e restrições informadas. As sugestões são montadas dentro do orçamento indicado quando há produtos disponíveis que correspondam aos critérios.
+- **Detalhes do produto:** descrição, imagens, preço, estoque e escolha de variações disponíveis, além de alertas de restrição cadastrados para o produto. Os alertas são informativos e não substituem a leitura da composição ou a orientação profissional.
+- **Frete por CEP:** consulta do endereço pelo ViaCEP e apresentação das modalidades de entrega disponíveis.
+- **Carrinho:** revisão de variações, quantidades e subtotais; o Pix aplica desconto de 5% sobre os produtos.
+- **Checkout:** seleção ou inclusão de endereço, escolha de Pix ou cartão e solicitação da cobrança pelo fluxo integrado ao Asaas.
+- **Conta em `/conta`:** gerenciamento de endereços salvos e consulta do histórico de pedidos.
+
+### Painel Administrativo (`/admin`)
+
+- **Métricas operacionais:** total de produtos, itens com estoque baixo, total de pedidos e faturamento calculado com os dados carregados no painel.
+- **Produtos:** criação, consulta, edição e exclusão, com dados de marca, categoria, preço, estoque, objetivos, variações, imagem principal, imagens extras e alertas de restrição.
+- **Categorias:** criação, edição e exclusão de categorias.
+- **Pedidos:** consulta e filtragem por status, com atualização do status de cada pedido.
+
+## 5. Manual de utilização
+
+### Jornada 1: Compra e Acompanhamento pelo Cliente
+
+1. **Acesse a vitrine (`/`).** Explore os destaques e use a busca no cabeçalho, ou escolha **Catálogo** para abrir `/produtos`. Resultado esperado: a página apresenta produtos que podem ser pesquisados e filtrados.
+    *Captura opcional: vitrine inicial ou catálogo com resultados.*
+2. **Busque e filtre produtos (`/produtos`).** Digite um termo na busca e selecione uma categoria para restringir os resultados. Abra um produto para consultar a página `/produto/[id]`. Resultado esperado: o catálogo mostra os itens compatíveis com a busca e o filtro.
+    *Captura opcional: catálogo com busca e categoria selecionada.*
+3. **Consulte o produto (`/produto/[id]`).** Leia a descrição e os alertas, confira o estoque, selecione uma variação quando houver e use **Adicionar ao Carrinho**. Para estimar a entrega, informe o CEP e solicite o cálculo. Resultado esperado: o item e a variação selecionada ficam disponíveis no carrinho; após um CEP válido, são apresentados os dados da localidade e as opções de frete.
+    *Captura opcional: detalhe do produto com variações, alertas ou opções de frete.*
+4. **Peça uma recomendação.** Na vitrine, abra o assistente, selecione o objetivo, informe o orçamento e as restrições aplicáveis e gere a recomendação. Resultado esperado: o aplicativo apresenta sugestões compatíveis com o orçamento informado ou avisa quando não encontra produtos disponíveis para os critérios escolhidos.
+    *Captura opcional: formulário e resultado do assistente de recomendação.*
+5. **Revise o carrinho (`/carrinho`).** Confira produtos, variações e quantidades; ajuste a quantidade ou remova itens conforme necessário. Selecione a modalidade de frete disponível. Resultado esperado: subtotais, frete e total são atualizados; no Pix, o checkout considera o desconto de 5% nos produtos.
+6. **Entre ou crie uma conta para continuar.** Ao iniciar a finalização, use o formulário de autenticação. Resultado esperado: após autenticar-se, a aplicação encaminha ao checkout; sem conta autenticada, o pedido não pode ser concluído.
+7. **Preencha o checkout (`/checkout`).** Selecione um endereço salvo ou informe os dados do endereço, preencha os campos solicitados e escolha Pix ou cartão. Resultado esperado: o resumo apresenta valores e método de pagamento escolhidos, e a solicitação de cobrança é enviada ao fluxo integrado ao backend.
+8. **Conclua o pagamento e acompanhe o pedido.** Para Pix, use o QR Code ou copie o código Pix apresentado. Depois, abra `/conta` para consultar endereços e pedidos. Resultado esperado: os dados do pedido aparecem na conta conforme o estado registrado no backend; a atualização posterior do status é feita pela gestão administrativa.
+    *Captura opcional: tela de pagamento Pix ou histórico em Minha Conta.*
+
+### Jornada 2: Gestão do Catálogo e Pedidos pelo Administrador
+
+1. **Entre com uma conta administradora.** Acesse `/admin` autenticado como `admin`. Resultado esperado: o painel carrega os dados administrativos; contas sem esse perfil não acessam as funções de gestão.
+    *Captura opcional: painel administrativo e indicadores.*
+2. **Consulte os indicadores e encontre produtos.** Use os dados exibidos de produtos, estoque baixo, pedidos e faturamento. Pesquise produtos ou aplique filtros de categoria. Resultado esperado: a lista corresponde aos critérios escolhidos; os indicadores refletem os dados carregados no painel.
+3. **Cadastre um produto.** Acione a opção para adicionar produto, preencha nome, marca, categoria, preço base e estoque. Inclua objetivos, variações (sabor, tamanho, preço e estoque), imagem principal, imagens extras e alertas de restrição quando aplicável; salve. Resultado esperado: o produto é enviado ao backend e passa a integrar o catálogo quando os dados forem carregados novamente.
+    *Captura opcional: formulário de novo produto preenchido.*
+4. **Edite ou remova um produto.** Abra o produto na lista para editar seus dados ou use a ação de exclusão e confirme. Resultado esperado: a alteração ou remoção é persistida no catálogo administrativo.
+5. **Mantenha as categorias.** Na área de categorias, crie ou edite o nome e a descrição, ou solicite a exclusão de uma categoria e confirme. Resultado esperado: a lista de categorias reflete a operação concluída.
+6. **Acompanhe e atualize pedidos.** Consulte a lista de pedidos, filtre pelo status e selecione o novo status no pedido correspondente. Resultado esperado: o status escolhido é enviado ao backend e aparece atualizado na gestão de pedidos.
+    *Captura opcional: lista de pedidos com filtro e status atualizado.*
+
+## 6. Exemplos de utilização
+
+### Busca e recomendação
+
+Na página inicial, abra o assistente e escolha o objetivo **ganho de massa muscular**. Informe orçamento de **R$ 200,00**, marque uma restrição apenas se ela se aplicar e solicite a recomendação. Resultado esperado: o assistente sugere produtos disponíveis dentro do limite informado; se não houver correspondências, apresenta uma mensagem explicativa.
+
+Para testar a busca, pesquise **creatina** no catálogo e selecione a categoria correspondente, se estiver disponível.
+
+### Consulta de CEP e frete
+
+Na página de um produto, informe o CEP **01310-100** e solicite o cálculo. Resultado esperado: o ViaCEP retorna a localidade associada e o aplicativo apresenta as modalidades de frete disponíveis. O cálculo de valores é simulado conforme a tabela de frete da aplicação.
+
+### Dados de exemplo para cadastro de produto
+
+No formulário de novo produto em `/admin`, selecione uma categoria existente e preencha os campos com os dados abaixo. A variação deve ter os quatro campos informados.
+
+```json
+{
+  "Nome": "Whey Protein Concentrado",
+  "marca": "Marca Exemplo",
+    "categoria_id": 1,
+    "preco_base": 149.90,
+    "estoque": 25,
+  "objetivo_tag": ["ganho de massa muscular"],
+  "variacoes": [
+     {
+        "sabor": "Chocolate",
+        "tamanho": "900 g",
+        "preco": 149.90,
+        "estoque": 10
+     }
+  ],
+  "imagem_url": "https://exemplo.com/whey-chocolate.jpg",
+  "descricao": "Suplemento proteico sabor chocolate.",
+  "alertas_restricao": ["Lactose"],
+  "imagens_extras": ["https://exemplo.com/whey-tabela-nutricional.jpg"]
+}
+```
+
+O formulário oferece os campos correspondentes. No exemplo, substitua `categoria_id` pelo identificador de uma categoria existente no sistema; preços e estoques devem ser valores válidos e não negativos. Os endereços de imagem devem apontar para imagens acessíveis.
+
+## 7. Limitações conhecidas
+
+- **Cartão de crédito:** a disponibilidade depende da habilitação comercial da conta receptora no Asaas. O fluxo de Pix com QR Code e opção de copiar o código está ativo.
+- **Atualização do pagamento:** nesta versão, não há atualização automática do status por webhook do Asaas. Após a geração da cobrança, a evolução do status do pedido é realizada manualmente pelo administrador em `/admin`.
+- **Frete:** os valores são calculados por uma tabela simulada a partir do CEP consultado no ViaCEP; não há integração direta com transportadoras ou Correios.
+- **Promoções e avaliações:** esta versão não oferece sistema de cupons promocionais nem avaliações de clientes.
+- **Métricas administrativas:** os indicadores são calculados a partir dos dados carregados pelo painel e não representam uma transmissão contínua em tempo real.
